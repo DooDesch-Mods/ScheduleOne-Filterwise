@@ -4,7 +4,13 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
 using Filterwise.Catalogue;
+using Filterwise.Picker;
 using HarmonyLib;
+using Il2CppScheduleOne.ItemFramework;
+using Il2CppScheduleOne.PlayerScripts;
+using Il2CppScheduleOne.Storage;
+using StorageMenu = Il2CppScheduleOne.UI.StorageMenu;
+using Il2CppScheduleOne.UI.Items;
 
 namespace Filterwise.Debugging
 {
@@ -16,6 +22,8 @@ namespace Filterwise.Debugging
     ///   fwheadings   every registered heading with its claims, asking each member provider once
     ///   fwselftest   bind the API bridge by reflection the way Filterwise.Api does, register a test heading,
     ///                check what comes back, and remove it again
+    ///   fwpick       open the nearest storage filter and press Add; fwstate, fwui, fwdemo, fwpicker drive and
+    ///                read the picker (see fwhelp)
     ///
     /// The console needs <c>Settings.ConsoleEnabled</c> and the host role (ScheduleOne.UI/ConsoleUI.cs:25-33); the
     /// flag is a live toggle in the settings window.
@@ -46,7 +54,8 @@ namespace Filterwise.Debugging
         {
             if (parts.Length == 0) return false;
             string cmd = parts[0].ToLowerInvariant();
-            if (cmd != "fwhelp" && cmd != "fwheadings" && cmd != "fwselftest") return false;
+            if (cmd != "fwhelp" && cmd != "fwheadings" && cmd != "fwselftest" && cmd != "fwpick" && cmd != "fwstate"
+                && cmd != "fwui" && cmd != "fwdemo" && cmd != "fwpicker") return false;
 
             // Both SubmitCommand overloads can fire for one submission (the string body calls the list body), so
             // the side effects run once per identical command and frame.
@@ -62,6 +71,11 @@ namespace Filterwise.Debugging
                     case "fwhelp": Help(); break;
                     case "fwheadings": ListHeadings(); break;
                     case "fwselftest": SelfTest(); break;
+                    case "fwpick": Pick(parts); break;
+                    case "fwstate": State(); break;
+                    case "fwui": Ui(parts); break;
+                    case "fwdemo": Demo(parts); break;
+                    case "fwpicker": PickerSwitch(parts); break;
                 }
             }
             catch (Exception e) { Complain("console command '" + cmd + "' failed: " + e); }
@@ -73,7 +87,332 @@ namespace Filterwise.Debugging
             Say("Filterwise " + DooDesch.ModVersion.Current + " commands:\n"
               + "  fwhelp       this list\n"
               + "  fwheadings   registered headings and their claimed items\n"
-              + "  fwselftest   register a test heading through the API bridge and check it");
+              + "  fwselftest   register a test heading through the API bridge and check it\n"
+              + "  fwpick [fail|pad]   open the nearest storage filter and press Add (fail: force the fallback, pad: route as gamepad)\n"
+              + "  fwstate      which window opened and why, catalogue, ticked items, visible rows, last apply\n"
+              + "  fwui search <text> | tick <itemId> | fold <heading> | row <n> | scroll <n> | apply | cancel\n"
+              + "  fwdemo [off] a demo heading claiming ogkush and sourdiesel; cocaine and meth count as mod items (Other)\n"
+              + "  fwpicker on|off   use the picker or the game's own window");
+        }
+
+        // ---- picker ---------------------------------------------------------------------------------------
+
+        private const string DemoSource = "doodesch.fwdemo";
+
+        private static FilterConfigPanel Panel()
+        {
+            ItemUIManager ui = ItemUIManager.Instance;
+            return ui != null ? ui.FilterConfigPanel : null;
+        }
+
+        private static int _pickStage;
+        private static int _pickWait;
+        private static StorageEntity _pickEntity;
+        private static string _pickForce;
+
+        /// <summary>
+        /// Opens the storage menu on the nearest storage that has a filterable slot, clicks that slot's filter button,
+        /// then presses Add - the same calls the buttons make (ScheduleOne.UI.Items/ItemSlotFilterButton.cs:54-67,
+        /// FilterConfigPanel.cs:335-339). Spread over frames so each menu has drawn before the next step.
+        ///
+        /// The menu is opened through <c>StorageMenu.Open(entity)</c>, not <c>StorageEntity.Open()</c>: the latter
+        /// registers the player as accessor, and the accessor's coroutine closes the menu at once when the player
+        /// stands further than <c>MaxAccessDistance + 1</c> (6 m) away (ScheduleOne.Storage/StorageEntity.cs:130-141,
+        /// :250-262). Nothing is sent over the network that way.
+        /// </summary>
+        private static void Pick(string[] parts)
+        {
+            string force = parts.Length > 1 ? parts[1].ToLowerInvariant() : null;
+            if (force != null && force != "fail" && force != "pad") { Complain("fwpick: unknown option '" + parts[1] + "'; use fail or pad."); return; }
+            if (PickerController.IsOpen) { Complain("fwpick: the picker is already open; fwui cancel closes it."); return; }
+            if (_pickStage != 0) { Complain("fwpick: a pick is already running (step " + _pickStage + ")."); return; }
+            _pickForce = force;
+
+            FilterConfigPanel panel = Panel();
+            if (panel == null) { Complain("fwpick: the filter window does not exist (ItemUIManager missing); load a save first."); return; }
+            if (panel.IsOpen && panel.OpenSlot != null)
+            {
+                Say("fwpick: step 1 skipped, the filter window is already open; pressing Add.");
+                _pickStage = 3; _pickWait = 1;
+                return;
+            }
+
+            StorageMenu menu = StorageMenu.Instance;
+            if (menu == null) { Complain("fwpick: the storage menu does not exist; load a save first."); return; }
+            if (menu.IsOpen && menu.OpenedStorageEntity != null && HasFilterableSlot(menu.OpenedStorageEntity))
+            {
+                _pickEntity = menu.OpenedStorageEntity;
+                Say("fwpick: step 1 skipped, the storage menu of '" + _pickEntity.StorageEntityName + "' is already open.");
+                _pickStage = 2; _pickWait = 1;
+                return;
+            }
+            if (menu.IsOpen) { Complain("fwpick: a storage menu without a filterable slot is open; close it first."); return; }
+
+            Player player = Player.Local;
+            if (player == null) { Complain("fwpick: no local player; load a save first."); return; }
+            Vector3 at = player.transform.position;
+
+            StorageEntity best = null;
+            float bestDistance = float.MaxValue;
+            int candidates = 0;
+            foreach (StorageEntity e in UnityEngine.Object.FindObjectsOfType<StorageEntity>())
+            {
+                if (e == null || !HasFilterableSlot(e)) continue;
+                candidates++;
+                float d = Vector3.Distance(at, e.transform.position);
+                if (d < bestDistance) { best = e; bestDistance = d; }
+            }
+            if (best == null) { Complain("fwpick: no storage with a filterable slot in this scene."); return; }
+
+            Say("fwpick: step 1, opening the storage menu of '" + best.StorageEntityName + "', " + bestDistance.ToString("0.0") + " m away (" + candidates + " storages with a filter in the scene).");
+            _pickEntity = best;
+            menu.Open(best, (Il2CppSystem.Action)null);
+            _pickStage = 2; _pickWait = 2;
+        }
+
+        private static bool HasFilterableSlot(StorageEntity e)
+        {
+            var slots = e.ItemSlots;
+            if (slots == null) return false;
+            for (int i = 0; i < slots.Count; i++)
+                if (slots[i] != null && slots[i].CanPlayerSetFilter) return true;
+            return false;
+        }
+
+        private static bool InEntity(ItemSlot slot, StorageEntity e)
+        {
+            if (slot == null || e == null) return false;
+            var slots = e.ItemSlots;
+            if (slots == null) return false;
+            for (int i = 0; i < slots.Count; i++)
+                if (slots[i] != null && slots[i].Pointer == slot.Pointer) return true;
+            return false;
+        }
+
+        /// <summary>Per frame: the remaining steps of <see cref="Pick"/>.</summary>
+        internal static void Tick()
+        {
+            if (_pickStage == 0) return;
+            if (_pickWait-- > 0) return;
+            try
+            {
+                switch (_pickStage)
+                {
+                    case 2:
+                    {
+                        StorageMenu menu = StorageMenu.Instance;
+                        if (menu == null || !menu.IsOpen) { Complain("fwpick: step 2 stopped, the storage menu is not open (it closed again, or did not open)."); _pickStage = 0; return; }
+                        ItemSlotFilterButton target = null;
+                        int seen = 0;
+                        foreach (ItemSlotFilterButton b in UnityEngine.Object.FindObjectsOfType<ItemSlotFilterButton>())
+                        {
+                            if (b == null || !b.gameObject.activeInHierarchy) continue;
+                            seen++;
+                            ItemSlot s = b.AssignedSlot;
+                            if (s == null || !s.CanPlayerSetFilter || s.IsLocked) continue;
+                            if (InEntity(s, _pickEntity)) { target = b; break; }
+                        }
+                        if (target == null) { Complain("fwpick: step 2 stopped, the storage menu is open but none of " + seen + " filter buttons on screen belongs to an unlocked filterable slot of '" + _pickEntity.StorageEntityName + "'."); _pickStage = 0; return; }
+                        Say("fwpick: step 2, clicking the filter button of a slot in '" + _pickEntity.StorageEntityName + "'.");
+                        target.Clicked();
+                        _pickStage = 3; _pickWait = 2;
+                        break;
+                    }
+                    case 3:
+                    {
+                        FilterConfigPanel panel = Panel();
+                        if (panel == null || !panel.IsOpen) { Complain("fwpick: step 3 stopped, the filter window did not open."); _pickStage = 0; return; }
+                        if (panel.OpenSlot == null) { Complain("fwpick: step 3 stopped, the filter window is open without a slot."); _pickStage = 0; return; }
+                        Say("fwpick: step 3, pressing Add" + (_pickForce != null ? " (forced: " + _pickForce + ")" : "") + ".");
+                        PickerController.DebugForce = _pickForce;
+                        panel.AddClicked();
+                        _pickStage = 4; _pickWait = 2;
+                        break;
+                    }
+                    default:
+                        _pickStage = 0;
+                        SayLines("fwpick: done. ", StateText());
+                        break;
+                }
+            }
+            catch (Exception e)
+            {
+                Complain("fwpick failed at step " + _pickStage + ": " + e);
+                _pickStage = 0;
+            }
+        }
+
+        private static void State() => SayLines("fwstate: ", StateText());
+
+        /// <summary>One log line per text line, each with the prefix, so a log filter on "[Filterwise]" sees all of them.</summary>
+        private static void SayLines(string prefix, string text)
+        {
+            foreach (string line in text.Split('\n'))
+                if (line.Trim().Length > 0) Say(prefix + line.Trim());
+        }
+
+        private static string StateText()
+        {
+            var sb = new StringBuilder();
+            sb.Append("picker ").Append(PickerController.IsOpen ? "open" : "closed")
+              .Append(", switched ").Append(PickerController.Enabled ? "on" : "off")
+              .Append(". Last route: ").Append(PickerController.LastRoute).Append(" (").Append(PickerController.LastReason).Append(")")
+              .Append(". Opens ").Append(PickerController.Opens)
+              .Append(", last open ").Append(PickerController.LastOpenMs.ToString("0.0")).Append(" ms")
+              .Append(", game grid held back ").Append(PickerController.VanillaGridSuppressed).Append("x")
+              .Append(". Last apply: ").Append(PickerController.LastApply).Append('.');
+
+            FilterConfigPanel panel = Panel();
+            if (panel != null)
+            {
+                bool searchActive = panel.SearchContainer != null && panel.SearchContainer.gameObject.activeSelf;
+                sb.Append("\n  filter window ").Append(panel.IsOpen ? "open" : "closed")
+                  .Append(", its search ").Append(searchActive ? "open" : "closed");
+                if (panel.OpenSlot != null && panel.OpenSlot.PlayerFilter != null)
+                {
+                    SlotFilter f = panel.OpenSlot.PlayerFilter;
+                    sb.Append(", slot filter ").Append(f.Type).Append(" with ").Append(f.ItemIDs != null ? f.ItemIDs.Count : 0)
+                      .Append(" items, ").Append(f.AllowedQualities != null ? f.AllowedQualities.Count : 0).Append(" qualities");
+                }
+            }
+
+            sb.Append("\n  hooks: ").Append(HookState());
+
+            PickerSession s = PickerController.Session;
+            PickerWindow w = PickerController.Window;
+            if (s != null && w != null)
+            {
+                FilterCatalogue c = s.Catalogue;
+                sb.Append("\n  catalogue ").Append(c.ItemCount).Append(" items, ").Append(c.Groups.Count).Append(" headings, ")
+                  .Append(c.ClaimedCount).Append(" claimed, ").Append(c.OtherCount).Append(" under Other, built in ")
+                  .Append(c.BuildMs.ToString("0.0")).Append(" ms");
+                sb.Append("\n  headings:");
+                foreach (CatalogueGroup g in c.Groups)
+                    sb.Append(' ').Append(g.Label).Append('(').Append(g.Items.Count).Append(s.IsFolded(g) ? ",folded" : "").Append(')');
+                sb.Append("\n  ticked ").Append(s.TickedCount).Append(", query '").Append(s.Query).Append("' -> ")
+                  .Append(s.MatchCount).Append(" matches, ").Append(s.Rows.Count).Append(" rows, pool ")
+                  .Append(w.PoolSize).Append(", first bound ").Append(w.BoundFirst);
+                w.VisibleRange(out int first, out int last);
+                sb.Append("\n  on screen ").Append(first).Append("-").Append(last).Append(':');
+                for (int i = first; i <= last && i < s.Rows.Count && i - first < 18; i++)
+                {
+                    PickerRow r = s.Rows[i];
+                    sb.Append("\n    ").Append(i).Append(' ');
+                    if (r.Kind == RowKind.Header)
+                        sb.Append(s.IsFolded(r.Group) ? "[+] " : "[-] ").Append(r.Group.Label).Append(' ').Append(r.Ticked).Append('/').Append(r.Shown);
+                    else
+                        sb.Append(s.IsTicked(r.Entry) ? "[x] " : "[ ] ").Append(r.Entry.Name).Append(" (").Append(r.Entry.Id).Append(')');
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static string HookState()
+        {
+            string[] targets = { "OpenSearch", "UpdateSearch", "CloseSearch", "Update", "AddClicked" };
+            var parts = new List<string>();
+            foreach (string name in targets)
+            {
+                bool ours = false;
+                int others = 0;
+                try
+                {
+                    MethodBase m = AccessTools.Method(typeof(FilterConfigPanel), name);
+                    HarmonyLib.Patches info = m != null ? HarmonyLib.Harmony.GetPatchInfo(m) : null;
+                    if (info != null)
+                    {
+                        foreach (Patch p in info.Prefixes) { if (IsOurs(p)) ours = true; else others++; }
+                        foreach (Patch p in info.Postfixes) { if (IsOurs(p)) ours = true; else others++; }
+                    }
+                }
+                catch (Exception e) { parts.Add(name + " unreadable (" + e.Message + ")"); continue; }
+                parts.Add(name + (ours ? " ok" : " MISSING") + (others > 0 ? " +" + others + " foreign" : ""));
+            }
+            return string.Join(", ", parts);
+        }
+
+        private static bool IsOurs(Patch p) => p.PatchMethod != null && p.PatchMethod.DeclaringType != null
+            && p.PatchMethod.DeclaringType.Namespace == "Filterwise.Patches";
+
+        private static void Ui(string[] parts)
+        {
+            PickerSession s = PickerController.Session;
+            PickerWindow w = PickerController.Window;
+            if (s == null || w == null) { Complain("fwui: the picker is not open; fwpick opens it."); return; }
+            string sub = parts.Length > 1 ? parts[1].ToLowerInvariant() : "";
+            string arg = parts.Length > 2 ? string.Join(" ", parts, 2, parts.Length - 2) : "";
+
+            switch (sub)
+            {
+                case "search":
+                    w.SearchText = arg;
+                    if (s.SetQuery(arg)) w.RowsChanged(true);
+                    Say("fwui: search '" + arg + "' -> " + s.MatchCount + " matches, " + s.Rows.Count + " rows.");
+                    break;
+                case "tick":
+                    if (!s.Catalogue.ById.TryGetValue(arg, out CatalogueEntry entry)) { Complain("fwui: '" + arg + "' is not in the picker's list."); return; }
+                    s.Toggle(entry);
+                    w.RowsChanged(false);
+                    Say("fwui: " + entry.Id + " is now " + (s.IsTicked(entry) ? "ticked" : "unticked") + "; " + s.TickedCount + " selected.");
+                    break;
+                case "fold":
+                    CatalogueGroup group = null;
+                    foreach (CatalogueGroup g in s.Catalogue.Groups)
+                        if (string.Equals(g.Label, arg, StringComparison.OrdinalIgnoreCase) || string.Equals(g.Key, arg, StringComparison.OrdinalIgnoreCase)) { group = g; break; }
+                    if (group == null) { Complain("fwui: no heading '" + arg + "'."); return; }
+                    s.ToggleFold(group);
+                    w.RowsChanged(false);
+                    Say("fwui: heading '" + group.Label + "' is now " + (s.IsFolded(group) ? "folded" : "open") + "; " + s.Rows.Count + " rows.");
+                    break;
+                case "row":
+                    if (!int.TryParse(arg, out int row) || row < 0 || row >= s.Rows.Count) { Complain("fwui: row must be 0.." + (s.Rows.Count - 1) + "."); return; }
+                    PickerController.ActivateRow(row);
+                    Say("fwui: row " + row + " clicked; " + s.TickedCount + " selected, " + s.Rows.Count + " rows.");
+                    break;
+                case "scroll":
+                    if (!int.TryParse(arg, out int to)) { Complain("fwui: scroll needs a row number."); return; }
+                    w.ScrollToRow(to);
+                    w.VisibleRange(out int first, out int last);
+                    Say("fwui: rows " + first + "-" + last + " on screen.");
+                    break;
+                case "apply":
+                    PickerController.Close(true, "fwui apply");
+                    Say("fwui: applied. " + PickerController.LastApply);
+                    break;
+                case "cancel":
+                    PickerController.Close(false, "fwui cancel");
+                    Say("fwui: cancelled. " + PickerController.LastApply);
+                    break;
+                default:
+                    Complain("fwui: use search <text> | tick <itemId> | fold <heading> | row <n> | scroll <n> | apply | cancel.");
+                    break;
+            }
+        }
+
+        private static void Demo(string[] parts)
+        {
+            Headings.DebugForget(DemoSource);
+            FilterCatalogue.DebugTreatAsModded.Clear();
+            if (parts.Length > 1 && parts[1].ToLowerInvariant() == "off")
+            {
+                Say("fwdemo: demo heading removed; no item counts as a mod item.");
+                return;
+            }
+            Headings.RegisterHeading(DemoSource, "demo", "Demo heading", 10);
+            Headings.ClaimItem(DemoSource, "demo", "ogkush");
+            Headings.ClaimItem(DemoSource, "demo", "sourdiesel");
+            FilterCatalogue.DebugTreatAsModded.Add("cocaine");
+            FilterCatalogue.DebugTreatAsModded.Add("meth");
+            Say("fwdemo: 'Demo heading' claims ogkush and sourdiesel; cocaine and meth count as mod items and go under Other. Takes effect on the next open.");
+        }
+
+        private static void PickerSwitch(string[] parts)
+        {
+            string v = parts.Length > 1 ? parts[1].ToLowerInvariant() : "";
+            if (v == "on") PickerController.Enabled = true;
+            else if (v == "off") PickerController.Enabled = false;
+            else { Complain("fwpicker: use on or off. Now " + (PickerController.Enabled ? "on" : "off") + "."); return; }
+            Say("fwpicker: " + (PickerController.Enabled ? "the picker opens behind Add." : "the game's own window opens behind Add."));
         }
 
         private static void ListHeadings()

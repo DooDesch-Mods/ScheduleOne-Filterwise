@@ -37,7 +37,9 @@ namespace Filterwise
 
         public override void OnUpdate()
         {
+            Filterwise.Picker.PickerController.Tick();
 #if DEBUG
+            Filterwise.Debugging.TestKit.Tick();
             Filterwise.Debugging.TestKit.FlushToConsole();
 #endif
         }
