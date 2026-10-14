@@ -35,6 +35,14 @@ namespace Filterwise.Bridge
                 catch (Exception e) { Core.Log.Error("RegisterMembers(" + source + ":" + headingId + ") failed: " + e); }
             };
 
+            FilterwiseBridge.RegisterProductRank = (source, label, rankOf) =>
+            {
+                try { Products.ProductRank.Register(source, label, rankOf); }
+                catch (Exception e) { Core.Log.Error("RegisterProductRank(" + source + ", " + label + ") failed: " + e); }
+            };
+
+            FilterwiseBridge.ProductFiltersOn = () => Products.ProductsController.Enabled;
+
             Core.Log.Msg("API bridge installed (ABI " + FilterwiseBridge.AbiVersion + ").");
         }
     }

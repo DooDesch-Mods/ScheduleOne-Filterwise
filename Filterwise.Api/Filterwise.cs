@@ -38,6 +38,9 @@ namespace Filterwise.Api
         private static Action<string, string, string, int> _registerHeading;
         private static Action<string, string, string> _claimItem;
         private static Action<string, string, Func<string[]>> _registerMembers;
+        // Optional: an older host has neither, and the calls below stay no-ops against it.
+        private static Action<string, string, Func<string, int>> _registerProductRank;
+        private static Func<bool> _productFiltersOn;
 
         /// <summary>
         /// Where this shim reports a failure of its own, such as a queued call that threw on replay. Point it at
@@ -88,6 +91,35 @@ namespace Filterwise.Api
             string src = source, hid = headingId;
             Func<string[]> p = provider;
             Call(() => _registerMembers?.Invoke(src, hid, p));
+        }
+
+        /// <summary>
+        /// Give products a rank for the sort chip of the Products app. Adds the modes "<paramref name="label"/> up"
+        /// and "<paramref name="label"/> down". <paramref name="rankOf"/> gets a product ID (<c>ProductDefinition.ID</c>)
+        /// and returns a rank of 0 or more, or -1 for a product without one; unranked products sort last. One rank at
+        /// a time; a second call replaces the first.
+        /// </summary>
+        public static void ProductRank(string source, string label, Func<string, int> rankOf)
+        {
+            if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(label) || rankOf == null) return;
+            string src = source, lbl = label;
+            Func<string, int> r = rankOf;
+            Call(() => _registerProductRank?.Invoke(src, lbl, r));
+        }
+
+        /// <summary>
+        /// True while Filterwise draws the filters of the Products app. A mod with its own Products filter bar hides
+        /// it then, so the player sees one bar. False while Filterwise is absent or its Products filters are off.
+        /// </summary>
+        public static bool ProductFiltersOn
+        {
+            get
+            {
+                EnsureBound();
+                if (_productFiltersOn == null) return false;
+                try { return _productFiltersOn(); }
+                catch (Exception e) { Report("ProductFiltersOn could not be read: " + e.Message); return false; }
+            }
         }
 
         /// <summary>Handle to a declared heading, so source and id are stated once.</summary>
@@ -147,6 +179,8 @@ namespace Filterwise.Api
                 _registerMembers = Get<Action<string, string, Func<string[]>>>(t, "RegisterMembers");
                 // The host fills the table in its init. Found but empty means it has not run yet: try again later.
                 if (_registerHeading == null || _claimItem == null || _registerMembers == null) return;
+                _registerProductRank = Get<Action<string, string, Func<string, int>>>(t, "RegisterProductRank");
+                _productFiltersOn = Get<Func<bool>>(t, "ProductFiltersOn");
 
                 _abi = v;
                 _bound = true;

@@ -55,7 +55,7 @@ namespace Filterwise.Debugging
             if (parts.Length == 0) return false;
             string cmd = parts[0].ToLowerInvariant();
             if (cmd != "fwhelp" && cmd != "fwheadings" && cmd != "fwselftest" && cmd != "fwpick" && cmd != "fwstate"
-                && cmd != "fwui" && cmd != "fwdemo" && cmd != "fwpicker") return false;
+                && cmd != "fwui" && cmd != "fwdemo" && cmd != "fwpicker" && cmd != "fwprod") return false;
 
             // Both SubmitCommand overloads can fire for one submission (the string body calls the list body), so
             // the side effects run once per identical command and frame.
@@ -76,6 +76,7 @@ namespace Filterwise.Debugging
                     case "fwui": Ui(parts); break;
                     case "fwdemo": Demo(parts); break;
                     case "fwpicker": PickerSwitch(parts); break;
+                    case "fwprod": Prod(parts); break;
                 }
             }
             catch (Exception e) { Complain("console command '" + cmd + "' failed: " + e); }
@@ -92,7 +93,178 @@ namespace Filterwise.Debugging
               + "  fwstate      which window opened and why, catalogue, ticked items, visible rows, last apply\n"
               + "  fwui search <text> | tick <itemId> | fold <heading> | row <n> | scroll <n> | apply | cancel\n"
               + "  fwdemo [off] a demo heading claiming ogkush and sourdiesel; cocaine and meth count as mod items (Other)\n"
-              + "  fwpicker on|off   use the picker or the game's own window");
+              + "  fwpicker on|off   use the picker or the game's own window\n"
+              + "  fwprod on|off      switch the Products app filters on or off (on by default)\n"
+              + "  fwprod state       switch, filter, rows shown, timing, selected product\n"
+              + "  fwprod search <text> | type <drug|all> | listed on|unlisted|off | fav on|off | sort default|az|up|down | clear\n"
+              + "  fwprod effect list | open | close | clear | <id or name> (ticks or unticks, several allowed)\n"
+              + "  fwprod chip fav|type|listed|sort|effect   press a chip through its click listener\n"
+              + "  fwprod rank demo|off   register a test rank (ID length) for sort up/down, or drop it\n"
+              + "  fwprod select <productId>");
+        }
+
+        // ---- Products app ---------------------------------------------------------------------------------
+
+        private static void Prod(string[] parts)
+        {
+            string sub = parts.Length > 1 ? parts[1].ToLowerInvariant() : "state";
+            string arg = parts.Length > 2 ? string.Join(" ", parts, 2, parts.Length - 2) : "";
+            string a = arg.Trim().ToLowerInvariant();
+
+            switch (sub)
+            {
+                case "on":
+                case "off":
+                    Filterwise.Products.ProductsController.SetEnabled(sub == "on");
+                    Say("fwprod " + sub + ": " + Filterwise.Products.ProductsController.Status + ". " + Filterwise.Products.ProductsController.ResultLine());
+                    return;
+                case "state":
+                    SayLines("fwprod state: ", Filterwise.Products.ProductsController.StateText());
+                    return;
+                case "search":
+                {
+                    // Typed into the field when it is there, so the field's own listener runs.
+                    var bar = Filterwise.Products.ProductsController.Bar;
+                    if (bar != null && bar.Type(arg.Trim()))
+                    {
+                        Say("fwprod search '" + arg.Trim() + "' typed into the field -> " + Filterwise.Products.ProductsController.ResultLine());
+                        return;
+                    }
+                    Filterwise.Products.ProductFilterState.Search = arg.Trim();
+                    ProdChanged("search '" + arg.Trim() + "' (no search field, set directly)");
+                    return;
+                }
+                case "sort":
+                {
+                    Filterwise.Products.SortMode mode;
+                    if (a == "" || a == "default" || a == "none") mode = Filterwise.Products.SortMode.Default;
+                    else if (a == "az" || a == "a-z" || a == "name") mode = Filterwise.Products.SortMode.Name;
+                    else if (a == "up" || a == "tierup" || a == "rankup") mode = Filterwise.Products.SortMode.RankUp;
+                    else if (a == "down" || a == "tierdown" || a == "rankdown") mode = Filterwise.Products.SortMode.RankDown;
+                    else { Complain("fwprod sort: use default, az, up or down."); return; }
+                    if ((mode == Filterwise.Products.SortMode.RankUp || mode == Filterwise.Products.SortMode.RankDown) && !Filterwise.Products.ProductRank.Available)
+                    {
+                        Complain("fwprod sort " + a + ": no mod has registered a product rank; fwprod rank demo registers a test one.");
+                        return;
+                    }
+                    Filterwise.Products.ProductsController.SetSort(mode);
+                    Say("fwprod sort " + Filterwise.Products.ProductFilterState.SortWord(mode) + " -> " + Filterwise.Products.ProductsController.ResultLine());
+                    return;
+                }
+                case "rank":
+                    if (a == "demo")
+                    {
+                        // Through the bridge field, the way Filterwise.Api reaches it.
+                        Filterwise.Bridge.FilterwiseBridge.RegisterProductRank?.Invoke("doodesch.fwdemo", "length", id => id != null ? id.Length : -1);
+                        Say("fwprod rank demo: " + (Filterwise.Products.ProductRank.Available ? "rank '" + Filterwise.Products.ProductRank.Label + "' registered" : "NOT registered (bridge not installed?)"));
+                    }
+                    else if (a == "off")
+                    {
+                        Filterwise.Products.ProductRank.RankOf = null;
+                        if (Filterwise.Products.ProductFilterState.Sort == Filterwise.Products.SortMode.RankUp || Filterwise.Products.ProductFilterState.Sort == Filterwise.Products.SortMode.RankDown)
+                            Filterwise.Products.ProductsController.SetSort(Filterwise.Products.SortMode.Default);
+                        Say("fwprod rank off: no product rank; sort is " + Filterwise.Products.ProductFilterState.SortWord(Filterwise.Products.ProductFilterState.Sort) + ".");
+                    }
+                    else Complain("fwprod rank: use demo or off.");
+                    return;
+                case "chip":
+                {
+                    var bar = Filterwise.Products.ProductsController.Bar;
+                    if (bar == null) { Complain("fwprod chip: the chips are not there; fwprod on, then open the Products app."); return; }
+                    if (!bar.PressChip(a)) { Complain("fwprod chip: no chip '" + a + "'; use fav, type, listed, sort or effect."); return; }
+                    Say("fwprod chip " + a + " pressed -> " + Filterwise.Products.ProductsController.ResultLine());
+                    Say("fwprod controls: " + bar.Describe());
+                    return;
+                }
+                case "type":
+                    if (a == "" || a == "all" || a == "any") Filterwise.Products.ProductFilterState.Type = null;
+                    else
+                    {
+                        Il2CppScheduleOne.Product.EDrugType? hit = null;
+                        foreach (Il2CppScheduleOne.Product.EDrugType t in Enum.GetValues(typeof(Il2CppScheduleOne.Product.EDrugType)))
+                            if (t.ToString().StartsWith(a, StringComparison.OrdinalIgnoreCase)) { hit = t; break; }
+                        if (hit == null) { Complain("fwprod type: no drug type starts with '" + arg + "'; use " + string.Join(", ", Enum.GetNames(typeof(Il2CppScheduleOne.Product.EDrugType))) + " or all."); return; }
+                        Filterwise.Products.ProductFilterState.Type = hit;
+                    }
+                    ProdChanged("type " + (Filterwise.Products.ProductFilterState.Type?.ToString() ?? "all"));
+                    return;
+                case "listed":
+                    if (a == "on" || a == "listed") Filterwise.Products.ProductFilterState.Listed = Filterwise.Products.ListedMode.Listed;
+                    else if (a == "unlisted") Filterwise.Products.ProductFilterState.Listed = Filterwise.Products.ListedMode.Unlisted;
+                    else if (a == "off" || a == "any") Filterwise.Products.ProductFilterState.Listed = Filterwise.Products.ListedMode.Any;
+                    else { Complain("fwprod listed: use on (listed only), unlisted, or off (any)."); return; }
+                    ProdChanged("listed: " + Filterwise.Products.ProductFilterState.Listed.ToString().ToLowerInvariant());
+                    return;
+                case "fav":
+                    if (a == "on") Filterwise.Products.ProductFilterState.FavouritesOnly = true;
+                    else if (a == "off") Filterwise.Products.ProductFilterState.FavouritesOnly = false;
+                    else { Complain("fwprod fav: use on or off."); return; }
+                    ProdChanged("favourites " + (Filterwise.Products.ProductFilterState.FavouritesOnly ? "only" : "all"));
+                    return;
+                case "effect":
+                {
+                    int products = Filterwise.Products.ProductsController.EnsureAllFacts();
+                    var names = Filterwise.Products.ProductFacts.EffectNames;
+                    var bar = Filterwise.Products.ProductsController.Bar;
+                    if (a == "" || a == "list")
+                    {
+                        var ids = new List<string>(names.Keys);
+                        ids.Sort(StringComparer.OrdinalIgnoreCase);
+                        Say("fwprod effect: " + ids.Count + " effects over " + products + " products: " + string.Join(", ", ids));
+                        return;
+                    }
+                    if (a == "open" || a == "close")
+                    {
+                        if (bar == null) { Complain("fwprod effect " + a + ": the chips are not there; fwprod on, then open the Products app."); return; }
+                        if (a == "open") bar.OpenEffects(); else bar.CloseEffects();
+                        Say("fwprod effect " + a + ": " + bar.Describe());
+                        return;
+                    }
+                    if (a == "all" || a == "any" || a == "clear")
+                    {
+                        Filterwise.Products.ProductFilterState.EffectIds.Clear();
+                        ProdChanged("effects cleared");
+                        return;
+                    }
+                    if (bar != null)
+                    {
+                        // Presses the real box in the tick list, so its click listener runs.
+                        string pressed = bar.PressEffect(arg.Trim());
+                        if (pressed == null) { Complain("fwprod effect: no box in the effect list matches '" + arg + "'; fwprod effect list shows the IDs."); return; }
+                        Say("fwprod effect box " + pressed + " pressed, " + (Filterwise.Products.ProductFilterState.EffectIds.Contains(pressed) ? "ticked" : "unticked")
+                            + " -> " + Filterwise.Products.ProductsController.ResultLine());
+                        return;
+                    }
+                    string found = null;
+                    foreach (var kv in names)
+                        if (string.Equals(kv.Key, a, StringComparison.OrdinalIgnoreCase) || string.Equals(kv.Value, arg.Trim(), StringComparison.OrdinalIgnoreCase)) { found = kv.Key; break; }
+                    if (found == null) { Complain("fwprod effect: no product in the app has the effect '" + arg + "'; fwprod effect list shows the IDs."); return; }
+                    Filterwise.Products.ProductsController.ToggleEffect(found);
+                    Say("fwprod effect " + found + " toggled (no effect list, set directly) -> " + Filterwise.Products.ProductsController.ResultLine());
+                    return;
+                }
+                case "clear":
+                    Filterwise.Products.ProductFilterState.Clear();
+                    ProdChanged("clear");
+                    return;
+                case "select":
+                {
+                    string r = Filterwise.Products.ProductsController.DebugSelect(arg.Trim());
+                    if (r == null) { Complain("fwprod select: no product '" + arg + "' in the app."); return; }
+                    Say("fwprod select: " + r);
+                    SayLines("fwprod state: ", Filterwise.Products.ProductsController.StateText());
+                    return;
+                }
+                default:
+                    Complain("fwprod: use on|off, state, search <text>, type <drug|all>, listed on|unlisted|off, fav on|off, sort default|az|up|down, effect list|open|close|clear|<id>, chip <word>, rank demo|off, clear, select <productId>.");
+                    return;
+            }
+        }
+
+        private static void ProdChanged(string what)
+        {
+            Filterwise.Products.ProductsController.Changed(what);
+            Say("fwprod " + what + " -> " + Filterwise.Products.ProductsController.ResultLine());
         }
 
         // ---- picker ---------------------------------------------------------------------------------------

@@ -27,5 +27,14 @@ namespace Filterwise.Bridge
         // what the player has discovered), so the host asks every time it rebuilds its catalogue, which happens
         // when a filter window opens.
         public static Action<string, string, Func<string[]>> RegisterMembers;
+
+        // source, label, rankOf(productId) -> rank >= 0, or -1 for none
+        //
+        // Adds the sort modes "<label> up" and "<label> down" to the Products app. One rank at a time; a second call
+        // replaces the first.
+        public static Action<string, string, Func<string, int>> RegisterProductRank;
+
+        // True while Filterwise draws the Products app filters, so a mod with its own Products bar can step aside.
+        public static Func<bool> ProductFiltersOn;
     }
 }
