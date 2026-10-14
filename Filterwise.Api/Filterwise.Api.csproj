@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Filterwise.Api - the modder-facing shim for Filterwise.
+    A self-contained netstandard2.0 assembly with no references (no MelonLoader, IL2CPP or Unity). A modder either
+    references this DLL or drops the single Filterwise.cs into their own project. It finds the running host by
+    reflection (Filterwise.Bridge.FilterwiseBridge) and binds BCL delegates, so it shares no type with the host and
+    is a no-op while Filterwise is not installed. Usage:
+      Filterwise.Api.Filters.Heading("mymod", "strains", "My Strains").Item("mymod_haze_seed");
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Filterwise.Api</RootNamespace>
+    <AssemblyName>Filterwise.Api</AssemblyName>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <NeutralLanguage>en-US</NeutralLanguage>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+  </PropertyGroup>
+
+</Project>
