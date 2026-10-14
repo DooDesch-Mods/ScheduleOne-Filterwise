@@ -1,0 +1,24 @@
+# Build output
+bin/
+obj/
+
+# IDE
+.vs/
+*.user
+*.suo
+
+# Agent / local
+.claude/
+
+# Game deploy target
+Mods/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Local agent files
+.codex/
+AGENTS.md
+BUILD-INFO.txt
+_drafts/
