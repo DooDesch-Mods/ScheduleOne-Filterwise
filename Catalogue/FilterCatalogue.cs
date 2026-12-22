@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using DooDesch.Compat;
 using Il2CppScheduleOne.Core.Items.Framework;
 using Il2CppScheduleOne.ItemFramework;
 using Il2CppScheduleOne.Product;
@@ -128,19 +129,19 @@ namespace Filterwise.Catalogue
                 CatalogueGroup group = null;
                 if (claimKey != null && Headings.TryGet(claimKey, out Heading heading))
                 {
-                    group = GroupFor(groups, heading.Key, heading.Label, heading.FoldedByDefault);
+                    group = GroupFor(groups, heading.Key, heading.Shown, heading.FoldedByDefault);
                     claimedSeen.Add(id);
                     cat.ClaimedCount++;
                 }
                 else if (!modded.Contains(id) && Enum.IsDefined(typeof(EItemCategory), category))
                 {
-                    string label = category.ToString();
-                    group = GroupFor(groups, CategoryPrefix + label, label, false);
+                    string key = CategoryPrefix + category;
+                    group = groups.TryGetValue(key, out CatalogueGroup known) ? known : GroupFor(groups, key, CategoryLabel(category), false);
                 }
                 else
                 {
                     Headings.TryGet(Headings.OtherKey, out Heading other);
-                    group = GroupFor(groups, other.Key, other.Label, other.FoldedByDefault);
+                    group = GroupFor(groups, other.Key, other.Shown, other.FoldedByDefault);
                     cat.OtherCount++;
                 }
 
@@ -174,7 +175,7 @@ namespace Filterwise.Catalogue
             var categoryGroups = new List<CatalogueGroup>();
             foreach (CatalogueGroup g in groups.Values)
                 if (g.Key.StartsWith(CategoryPrefix, StringComparison.Ordinal)) categoryGroups.Add(g);
-            categoryGroups.Sort((a, b) => string.CompareOrdinal(a.Label, b.Label));
+            categoryGroups.Sort((a, b) => string.Compare(a.Label, b.Label, StringComparison.CurrentCultureIgnoreCase));
             cat.Groups.AddRange(categoryGroups);
             if (groups.TryGetValue(Headings.OtherKey, out CatalogueGroup otherGroup)) cat.Groups.Add(otherGroup);
 
@@ -189,6 +190,33 @@ namespace Filterwise.Catalogue
             return cat;
         }
 
+        private static System.Reflection.MethodInfo _localizedCategory;
+        private static bool _localizedCategoryRead;
+
+        /// <summary>The category as the game's own window names it: the enum name on 0.4.7, the translated name on 0.4.8.</summary>
+        private static string CategoryLabel(EItemCategory category)
+        {
+            if (!_localizedCategoryRead)
+            {
+                _localizedCategoryRead = true;
+                _localizedCategory = GameCompat.FindMethod(typeof(GameRegistry), new[] { "GetLocalizedCategoryName" }, 1);
+                if (_localizedCategory == null && GameCompat.Is048)
+                    Core.Log.Warning("The game's translated category names were not found; the picker shows the English ones.");
+            }
+            if (_localizedCategory != null)
+                try
+                {
+                    object target = _localizedCategory.IsStatic ? null : GameRegistry.Instance;
+                    if (_localizedCategory.Invoke(target, new object[] { category }) is string name && !string.IsNullOrWhiteSpace(name)) return name;
+                }
+                catch (Exception e)
+                {
+                    _localizedCategory = null;
+                    Core.Log.Warning("The game's translated category names could not be read; the picker shows the English ones: " + (e.InnerException ?? e).Message);
+                }
+            return category.ToString();
+        }
+
         private static CatalogueGroup GroupFor(Dictionary<string, CatalogueGroup> groups, string key, string label, bool folded)
         {
             if (groups.TryGetValue(key, out CatalogueGroup g)) return g;
@@ -201,12 +229,14 @@ namespace Filterwise.Catalogue
         /// IDs a mod added at runtime. A failed read leaves the set short, which moves mod items into their category
         /// instead of "Other" - the list stays usable, so it is a warning and not a reason to fall back to vanilla.
         /// </summary>
-        private static HashSet<string> ModAddedIds(GameRegistry registry)
+        internal static HashSet<string> ModAddedIds(GameRegistry registry)
         {
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                var runtime = registry.ItemsAddedAtRuntime;
+                // 0.4.8 renamed both private lists this method reads.
+                var runtime = GameCompat.Get<Il2CppSystem.Collections.Generic.List<GameRegistry.ItemRegister>>(registry,
+                    "_itemsAddedAtRuntime", "ItemsAddedAtRuntime");
                 if (runtime != null)
                     for (int i = 0; i < runtime.Count; i++)
                     {
@@ -219,7 +249,9 @@ namespace Filterwise.Catalogue
             try
             {
                 ProductManager pm = ProductManager.Instance;
-                var mixes = pm != null ? pm.createdProducts : null;
+                var mixes = pm != null
+                    ? GameCompat.Get<Il2CppSystem.Collections.Generic.List<ProductDefinition>>(pm, "_createdProducts", "createdProducts")
+                    : null;
                 if (mixes != null)
                     for (int i = 0; i < mixes.Count; i++)
                     {

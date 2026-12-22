@@ -57,7 +57,7 @@ This permission stays valid when DooDesch publishes a release again later.
 ## Compiled files
 
 The compiled files are for running the Software and for compiling against its API. To read the code, use
-the source code in the source repository. The repository is private; ask for access at https://support.doodesch.de/filterwise.
+the source code in the source repository.
 Apart from the review under "Review by release channels", DooDesch does not permit reading the code from the compiled files.
 
 You are responsible for what an AI agent or another automated tool does on your behalf with the Software.

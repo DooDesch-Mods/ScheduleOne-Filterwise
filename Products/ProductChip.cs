@@ -34,7 +34,7 @@ namespace Filterwise.Products
         private readonly Button _button;
         private readonly LayoutElement _size;
 
-        /// <summary>The console's name for this chip: fav, type, listed, sort, effect.</summary>
+        /// <summary>The console's name for this chip: fav, type, mod, listed, sort, effect.</summary>
         internal string Word { get; }
         internal GameObject Root { get; }
         internal Selectable Selectable => _button;
@@ -59,6 +59,11 @@ namespace Filterwise.Products
             if (_button == null || Root == null) return false;
             _button.onClick.Invoke();
             return true;
+        }
+
+        internal void Show(bool visible)
+        {
+            if (Root != null && Root.activeSelf != visible) Root.SetActive(visible);
         }
 
         internal void Set(string caption, bool on)

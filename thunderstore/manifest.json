@@ -1,0 +1,12 @@
+{
+  "name": "Filterwise",
+  "version_number": "1.0.0",
+  "website_url": "https://github.com/DooDesch-Mods/ScheduleOne-Filterwise",
+  "description": "Bigger item picker for storage and station filters: search, whole groups in one click, items of your mods grouped. Plus search and filters in the Products app.",
+  "dependencies": [
+    "LavaGang-MelonLoader-0.7.3"
+  ],
+  "contributors": [
+    "DooDesch"
+  ]
+}

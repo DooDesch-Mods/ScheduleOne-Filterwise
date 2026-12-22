@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DooDesch.Localization;
 
 namespace Filterwise.Catalogue
 {
@@ -11,6 +12,8 @@ namespace Filterwise.Catalogue
         public string Source;
         public string Id;
         public string Label;
+        /// <summary>What the player reads. A mod translates its own label; "Other" is this mod's.</summary>
+        public string Shown => Key == Headings.OtherKey ? L10n.T("Other") : Label;
         public int SortOrder;
         /// <summary>True for "Other": the list shows it folded shut until the player opens it.</summary>
         public bool FoldedByDefault;

@@ -22,6 +22,8 @@ namespace Filterwise.Products
         internal static EDrugType? Type;
         internal static ListedMode Listed = ListedMode.Any;
         internal static bool FavouritesOnly;
+        /// <summary>Heading key of the mod whose products are shown (<see cref="ProductGroups"/>); null shows every mod.</summary>
+        internal static string GroupKey;
         /// <summary>
         /// Effect IDs a product must ALL carry. AND rather than OR, the rule the effect list on the clipboard and the
         /// other Products filters use, so two ticks narrow the list instead of widening it.
@@ -43,7 +45,7 @@ namespace Filterwise.Products
         }
 
         /// <summary>True when something hides tiles. The sort only reorders and does not count.</summary>
-        internal static bool IsActive => Tokens().Length > 0 || Type.HasValue || Listed != ListedMode.Any || FavouritesOnly || EffectIds.Count > 0;
+        internal static bool IsActive => Tokens().Length > 0 || Type.HasValue || Listed != ListedMode.Any || FavouritesOnly || GroupKey != null || EffectIds.Count > 0;
 
         /// <summary>Clears every filter. The sort is an order, not a filter, and stays.</summary>
         internal static void Clear()
@@ -52,6 +54,7 @@ namespace Filterwise.Products
             Type = null;
             Listed = ListedMode.Any;
             FavouritesOnly = false;
+            GroupKey = null;
             EffectIds.Clear();
         }
 
@@ -61,6 +64,7 @@ namespace Filterwise.Products
             sb.Append("search '").Append(Search ?? "").Append("', type ").Append(Type.HasValue ? Type.Value.ToString() : "all")
               .Append(", listed ").Append(Listed.ToString().ToLowerInvariant())
               .Append(", favourites ").Append(FavouritesOnly ? "only" : "all")
+              .Append(", mod ").Append(GroupKey ?? "all")
               .Append(", effects ");
             if (EffectIds.Count == 0) sb.Append("all");
             else
@@ -76,9 +80,11 @@ namespace Filterwise.Products
         /// <summary>The console word of a sort mode: default, az, up, down.</summary>
         internal static string SortWord(SortMode m) => m == SortMode.Name ? "az" : m == SortMode.RankUp ? "up" : m == SortMode.RankDown ? "down" : "default";
 
-        /// <summary>Whether a product passes every filter. <paramref name="listed"/> and <paramref name="favourites"/> hold definition pointers.</summary>
-        internal static bool Matches(ProductFacts f, string[] tokens, HashSet<IntPtr> listed, HashSet<IntPtr> favourites)
+        /// <summary>Whether a product passes every filter. <paramref name="listed"/> and <paramref name="favourites"/> hold
+        /// definition pointers; <paramref name="groups"/> is needed only while <see cref="GroupKey"/> is set.</summary>
+        internal static bool Matches(ProductFacts f, string[] tokens, HashSet<IntPtr> listed, HashSet<IntPtr> favourites, ProductGroups groups)
         {
+            if (GroupKey != null && (groups == null || groups.KeyOf(f.Id) != GroupKey)) return false;
             if (Type.HasValue && (!f.HasType || f.Type != Type.Value)) return false;
             if (Listed == ListedMode.Listed && !listed.Contains(f.Def)) return false;
             if (Listed == ListedMode.Unlisted && listed.Contains(f.Def)) return false;

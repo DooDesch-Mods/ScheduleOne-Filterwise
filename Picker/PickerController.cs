@@ -9,16 +9,14 @@ using GameInput = Il2CppScheduleOne.GameInput;
 namespace Filterwise.Picker
 {
     /// <summary>
-    /// Runs one open of the picker for the storage filter window: decides which window opens, holds the session, and
-    /// writes the result to the slot.
+    /// Runs one open of the picker for the storage filter window: decides which list opens, holds the session, and
+    /// writes every click to the slot at once.
     ///
-    /// Contract with the window: the picker opens where vanilla's <c>OpenSearch</c> runs and lets that method finish,
-    /// so the search container, its UIScreen and the Escape handling stay vanilla's
-    /// (ScheduleOne.UI.Items/FilterConfigPanel.cs:161-179, :546-567). The vanilla grid is hidden, not removed. The
-    /// picker ends in exactly one of two ways: Apply hands the complete item list to <c>ItemSlot.SetPlayerFilter</c>
-    /// once, with type and allowed qualities copied from the filter as it is (<c>SlotFilter.Clone</c>,
-    /// ScheduleOne.ItemFramework/SlotFilter.cs:62-70); anything else - Cancel, Escape, the window closing - writes
-    /// nothing.
+    /// Contract with the game: the picker opens where <c>OpenSearch</c> runs and lets that method finish, so the search
+    /// container, its UIScreen, Escape and the click outside stay the game's
+    /// (ScheduleOne.UI.Items/FilterConfigPanel.cs:161-209, :546-567). Only the list inside the container is swapped.
+    /// A click hands the complete item list to <c>ItemSlot.SetPlayerFilter</c>, with type and allowed qualities copied
+    /// from the filter as it is (<c>SlotFilter.Clone</c>, ScheduleOne.ItemFramework/SlotFilter.cs:62-70).
     /// </summary>
     internal static class PickerController
     {
@@ -27,6 +25,7 @@ namespace Filterwise.Picker
 
         private static PickerSession _session;
         private static PickerWindow _window;
+        private static PickerWindow _keptWindow;
         private static FilterConfigPanel _panel;
         private static ItemSlot _slot;
         private static IntPtr _slotPtr;
@@ -34,14 +33,13 @@ namespace Filterwise.Picker
         private static PickerWindow _preparedWindow;
         private static bool _closingOurselves;
 
-        // Vanilla state the picker changes while it is up, put back on close.
-        private static CanvasGroup _hiddenGroup;
-        private static bool _addedGroup;
-        private static float _groupAlpha;
-        private static bool _groupBlocks;
-        private static bool _groupInteractable;
-        private static bool _searchInputWasEnabled;
-        private static bool _searchInputTouched;
+        // A client's write comes back from the host once per click. While clicks follow each other quickly an echo
+        // can be older than the ticks on screen, so the filter is read back only after this pause.
+        private const float EchoPause = 0.75f;
+        private static float _lastWriteAt = float.NegativeInfinity;
+        private static bool _readBack;
+
+        private static bool _pressBeganInside;
 
         // Bypass for the UpdateSearch suppression: true while the game's own grid is wanted.
         internal static bool AllowVanillaGrid;
@@ -49,7 +47,7 @@ namespace Filterwise.Picker
         // For the state command and the log.
         internal static string LastRoute = "none";
         internal static string LastReason = "the picker has not opened yet";
-        internal static string LastApply = "none";
+        internal static string LastWrite = "none";
         internal static double LastOpenMs;
         internal static int Opens;
         internal static int VanillaGridSuppressed;
@@ -76,8 +74,7 @@ namespace Filterwise.Picker
 
             if (IsOpen)
             {
-                Core.Log.Warning("Add was clicked while the picker was still open; the open picker is closed without changes first.");
-                LastApply = "cancelled (reopened)";
+                Core.LogDebug("Add was clicked while the picker was open; it opens again.");
                 Teardown();
             }
 
@@ -141,8 +138,9 @@ namespace Filterwise.Picker
                 _slotPtr = _slot != null ? _slot.Pointer : IntPtr.Zero;
                 _session = session;
                 _window = window;
-                HideVanillaSearch(panel);
-                window.Show();
+                _readBack = false;
+                _pressBeganInside = false;
+                window.Open(session);
             }
             catch (Exception e)
             {
@@ -167,7 +165,7 @@ namespace Filterwise.Picker
             FilterCatalogue cat = session.Catalogue;
             Core.Log.Msg("Picker open: " + cat.ItemCount + " items under " + cat.Groups.Count + " headings ("
                 + cat.ClaimedCount + " claimed by mods, " + cat.OtherCount + " under Other), "
-                + session.TickedCount + " ticked, " + window.PoolSize + " pooled rows, catalogue "
+                + session.TickedCount + " ticked, " + window.PoolSize + " pooled rows, " + "catalogue "
                 + cat.BuildMs.ToString("0.0") + " ms, open " + LastOpenMs.ToString("0.0") + " ms.");
         }
 
@@ -184,18 +182,16 @@ namespace Filterwise.Picker
             if (cat.ItemCount == 0) throw new InvalidOperationException("the catalogue is empty");
 
             var session = new PickerSession(cat, current);
-            string title = filter.Type == SlotFilter.EType.Blacklist ? "Unallowed Items" : "Allowed Items";
-            PickerWindow window = PickerWindow.Build(title, session, OnRowClicked,
-                () => Close(true, "Apply"), () => Close(false, "Cancel"));
+            // Built once per filter window; a new save brings a new one.
+            if (_keptWindow == null || !_keptWindow.BelongsTo(panel))
+                _keptWindow = PickerWindow.Build(panel, OnItemClicked, OnFoldClicked, OnAllClicked, OnEnter);
 
             _preparedSession = session;
-            _preparedWindow = window;
+            _preparedWindow = _keptWindow;
         }
 
         private static void DropPrepared()
         {
-            try { _preparedWindow?.Destroy(); }
-            catch (Exception e) { Core.Log.Warning("A half-built picker could not be removed: " + e.Message); }
             _preparedWindow = null;
             _preparedSession = null;
         }
@@ -211,56 +207,106 @@ namespace Filterwise.Picker
             finally { AllowVanillaGrid = false; }
         }
 
-        // ---- rows ----------------------------------------------------------------------------------------------
+        // ---- clicks --------------------------------------------------------------------------------------------
 
-        private static void OnRowClicked(int poolIndex)
+        private static void OnItemClicked(CatalogueEntry entry) => Act("item click", () => ToggleItem(entry));
+
+        private static void OnFoldClicked(int row) => Act("heading click", () => ToggleFold(row));
+
+        private static void OnAllClicked(int row) => Act("All click", () => ToggleAll(row));
+
+        /// <summary>Enter in the search field ticks the first match and selects the text, so the next name can be typed.</summary>
+        internal static void OnEnter() => Act("Enter", () =>
         {
-            try
-            {
-                if (_window == null || _session == null) return;
-                int idx = _window.BoundIndexOf(poolIndex);
-                if (idx < 0 || idx >= _session.Rows.Count)
-                {
-                    Core.Log.Warning("A picker row was clicked that is bound to nothing (pool " + poolIndex + ", row " + idx + "); ignored.");
-                    return;
-                }
-                ActivateRow(idx);
-            }
-            catch (Exception e) { Core.Log.Error("A picker row click failed: " + e); }
+            // Enter can arrive in the same frame as the last letter, before the session has seen it.
+            if (_session.SetQuery(_window.SearchText)) _window.RowsChanged(true);
+            CatalogueEntry first = _session.FirstMatch;
+            if (first != null) ToggleItem(first);
+            else Core.LogDebug("Enter without a match: nothing to tick.");
+            _window.Focus(true);
+        });
+
+        private static void Act(string what, Action action)
+        {
+            if (!IsOpen) { Core.LogDebug("Picker " + what + " after the picker closed; ignored."); return; }
+            try { action(); }
+            catch (Exception e) { Core.Log.Error("Picker " + what + " failed; the filter may be unchanged: " + e); }
         }
 
-        /// <summary>A heading folds or unfolds; an item ticks or unticks.</summary>
-        internal static void ActivateRow(int idx)
+        internal static void ToggleItem(CatalogueEntry entry)
         {
-            PickerRow row = _session.Rows[idx];
-            if (row.Kind == RowKind.Header) _session.ToggleFold(row.Group);
-            else _session.Toggle(row.Entry);
+            _session.Toggle(entry);
+            Changed();
+            Answer(new List<CatalogueEntry> { entry });
+        }
+
+        internal static void ToggleFold(int row)
+        {
+            if (!HeaderAt(row, out PickerRow header)) return;
+            _session.ToggleFold(header.Group);
+            _window.RowsChanged(false);
+        }
+
+        internal static void ToggleAll(int row)
+        {
+            if (!HeaderAt(row, out PickerRow header)) return;
+            // Taken before the change: only the items that go onto the filter hop.
+            List<CatalogueEntry> open = header.Shown.FindAll(e => !_session.IsTicked(e));
+            _session.ToggleAll(header);
+            Changed();
+            Answer(open);
+        }
+
+        /// <summary>The pen and a hop for what is ticked now, a soft tick when items came off.</summary>
+        private static void Answer(List<CatalogueEntry> touched)
+        {
+            bool on = false;
+            foreach (CatalogueEntry e in touched)
+                if (_session.IsTicked(e)) { _window.Pop(e); on = true; }
+            PickerSounds.Play(on ? PickerSounds.Mark : PickerSounds.Tick);
+        }
+
+        private static bool HeaderAt(int row, out PickerRow header)
+        {
+            bool ok = row >= 0 && row < _session.Rows.Count && _session.Rows[row].Kind == RowKind.Header;
+            header = ok ? _session.Rows[row] : default;
+            if (!ok) Core.Log.Warning("A picker heading was clicked that is bound to no row (" + row + "); ignored.");
+            return ok;
+        }
+
+        private static void Changed()
+        {
+            _window.RowsChanged(false);
+            WriteFilter();
+            _window.ShowNewestSoon();
+        }
+
+        /// <summary>The filter window redrew itself because its filter changed: by the picker, its own remove buttons,
+        /// or another player.</summary>
+        internal static void OnFilterChanged()
+        {
+            if (IsOpen) _readBack = true;
+        }
+
+        private static void ReadBack()
+        {
+            if (!_readBack || Time.unscaledTime - _lastWriteAt < EchoPause) return;
+            _readBack = false;
+            SlotFilter filter = _slot != null ? _slot.PlayerFilter : null;
+            if (filter == null) { Core.Log.Warning("The slot has no filter to read back; the ticks stay as they are."); return; }
+            if (!_session.Adopt(ReadIds(filter))) return;
+            Core.LogDebug("The filter changed outside the picker; ticks updated.");
             _window.RowsChanged(false);
         }
 
         // ---- close ---------------------------------------------------------------------------------------------
 
-        /// <summary>Apply or Cancel from the picker itself. Closes vanilla's search container too.</summary>
-        internal static void Close(bool apply, string why)
+        /// <summary>Closes the picker and the game's search container with it.</summary>
+        internal static void Close(string why)
         {
             if (!IsOpen) return;
             FilterConfigPanel panel = _panel;
-
-            if (apply)
-            {
-                try { WriteFilter(); }
-                catch (Exception e)
-                {
-                    LastApply = "failed: " + e.Message;
-                    Core.Log.Error("Apply failed; the filter may be unchanged: " + e);
-                }
-            }
-            else
-            {
-                LastApply = "cancelled (" + why + ")";
-                Core.Log.Msg("Picker closed by " + why + ": nothing changed.");
-            }
-
+            Core.LogDebug("Picker closed: " + why + ".");
             Teardown();
             CloseVanillaSearch(panel);
         }
@@ -276,8 +322,6 @@ namespace Filterwise.Picker
                     _closingOurselves = true;
                     panel.CloseSearch();
                 }
-                // The click that closed the picker ends in a mouse-up; the window must not read it as a click outside.
-                panel.mouseUp = false;
             }
             catch (Exception e) { Core.Log.Warning("The filter window's search could not be closed after the picker; press Escape to close it: " + e.Message); }
             finally { _closingOurselves = false; }
@@ -287,8 +331,7 @@ namespace Filterwise.Picker
         internal static void OnVanillaSearchClosed()
         {
             if (_closingOurselves || !IsOpen) return;
-            LastApply = "cancelled (search closed)";
-            Core.Log.Msg("Picker closed with the filter window's search (Escape or the window closed): nothing changed.");
+            Core.LogDebug("Picker closed with the filter window's search.");
             Teardown();
         }
 
@@ -298,13 +341,21 @@ namespace Filterwise.Picker
         /// </summary>
         internal static void Tick()
         {
-            if (!IsOpen) return;
+            if (!IsOpen)
+            {
+                try { _keptWindow?.TickClosed(); }
+                catch (Exception e)
+                {
+                    Core.Log.Error("The picker could not fold shut; it is built again on the next open: " + e);
+                    _keptWindow = null;
+                }
+                return;
+            }
             try
             {
                 if (_window.IsGone)
                 {
-                    Core.Log.Warning("The picker's window was destroyed from outside (scene change?); nothing was changed.");
-                    LastApply = "cancelled (window destroyed)";
+                    Core.LogDebug("The filter window went away with the picker open (scene change).");
                     Teardown();
                     return;
                 }
@@ -321,33 +372,43 @@ namespace Filterwise.Picker
 
                 if (gone != null)
                 {
-                    Core.Log.Warning("Picker closed because " + gone + " by a path the hooks did not see; nothing was changed.");
-                    LastApply = "cancelled (" + gone + ")";
-                    FilterConfigPanel panel = _panel;
-                    Teardown();
-                    CloseVanillaSearch(panel);
+                    Close(gone);
                     return;
                 }
 
                 // The picker is for keyboard and mouse; a gamepad gets the game's window on the next Add.
                 if (!IsKeyboardMouse())
                 {
-                    Close(false, "a switch to the gamepad");
+                    Close("a switch to the gamepad");
                     return;
                 }
 
+                TrackMouse();
+                ReadBack();
                 _window.Tick();
             }
             catch (Exception e)
             {
-                Core.Log.Error("The picker failed while open and is closed without changes: " + e);
-                LastApply = "cancelled (error)";
+                Core.Log.Error("The picker failed while open and is closed: " + e);
                 Teardown();
             }
         }
 
         /// <summary>
-        /// Writes the complete list once. Reads it back, because the write goes through the slot's owner
+        /// The game closes the window on a mouse-up outside it, wherever the press began. Dragging the scrollbar and
+        /// letting go beside the window is not a click outside, so the press position decides.
+        /// </summary>
+        internal static bool HoldBackOutsideClick() => IsOpen && _pressBeganInside && Input.GetMouseButtonUp(0);
+
+        private static void TrackMouse()
+        {
+            if (Input.GetMouseButtonDown(0)) _pressBeganInside = _window.Contains(Input.mousePosition);
+            // A click on an item or heading takes the keyboard from the search field; it goes back for the next name.
+            if (Input.GetMouseButtonUp(0) && _pressBeganInside && !_window.SearchFocused) _window.Focus(false);
+        }
+
+        /// <summary>
+        /// Writes the complete list. Reads it back, because the write goes through the slot's owner
         /// (ScheduleOne.ItemFramework/ItemSlot.cs:361-378) and the owner decides what the slot holds.
         /// </summary>
         private static void WriteFilter()
@@ -355,16 +416,16 @@ namespace Filterwise.Picker
             ItemSlot slot = _slot;
             if (slot == null || _panel == null || _panel.OpenSlot == null || _panel.OpenSlot.Pointer != _slotPtr)
             {
-                LastApply = "failed: the slot is gone";
-                Core.Log.Error("Apply failed: the filter window no longer shows the slot the picker opened on; nothing was changed.");
+                LastWrite = "failed: the slot is gone";
+                Core.Log.Error("Filter not changed: the filter window no longer shows the slot the picker opened on; nothing was changed.");
                 return;
             }
 
             SlotFilter before = slot.PlayerFilter;
             if (before == null)
             {
-                LastApply = "failed: the slot has no filter";
-                Core.Log.Error("Apply failed: the slot has no filter to change; nothing was changed.");
+                LastWrite = "failed: the slot has no filter";
+                Core.Log.Error("Filter not changed: the slot has no filter to change; nothing was changed.");
                 return;
             }
 
@@ -372,8 +433,8 @@ namespace Filterwise.Picker
             List<string> result = _session.BuildResult(current, out int added, out int removed, out int keptHidden);
             if (SameList(current, result))
             {
-                LastApply = "unchanged (" + result.Count + " items)";
-                Core.Log.Msg("Apply: the filter already holds this selection (" + result.Count + " items); nothing to write.");
+                LastWrite = "unchanged (" + result.Count + " items)";
+                Core.LogDebug("The filter already holds this selection (" + result.Count + " items); nothing to write.");
                 return;
             }
 
@@ -383,6 +444,7 @@ namespace Filterwise.Picker
             SlotFilter next = before.Clone();
             next.ItemIDs.Clear();
             foreach (string id in result) next.ItemIDs.Add(id);
+            _lastWriteAt = Time.unscaledTime;
             slot.SetPlayerFilter(next);
 
             SlotFilter after = slot.PlayerFilter;
@@ -395,82 +457,23 @@ namespace Filterwise.Picker
 
             if (SameList(readBack, result) && typeKept && qualitiesAfter == qualitiesBefore)
             {
-                LastApply = "applied " + summary;
-                Core.Log.Msg("Apply: filter now holds " + summary + "; type " + typeBefore + " and "
+                LastWrite = "wrote " + summary;
+                Core.LogDebug("Filter now holds " + summary + "; type " + typeBefore + " and "
                     + qualitiesBefore + " allowed qualities untouched.");
             }
             else
             {
-                LastApply = "applied, read back differs: " + readBack.Count + " items";
-                Core.Log.Warning("Apply wrote " + summary + ", but the slot reads back " + readBack.Count
+                LastWrite = "wrote, read back differs: " + readBack.Count + " items";
+                Core.Log.Warning("The picker wrote " + summary + ", but the slot reads back " + readBack.Count
                     + " items, type " + (after != null ? after.Type.ToString() : "?") + ", " + qualitiesAfter
                     + " allowed qualities. On a client the host may still be applying it.");
             }
         }
 
-        // ---- vanilla state -------------------------------------------------------------------------------------
-
-        /// <summary>
-        /// Hides the vanilla grid without closing its container: vanilla's Escape and close logic key on that
-        /// container being active. Its search field loses the keyboard focus OpenSearch queued for it.
-        /// </summary>
-        private static void HideVanillaSearch(FilterConfigPanel panel)
-        {
-            GameObject container = panel.SearchContainer.gameObject;
-            _hiddenGroup = container.GetComponent<CanvasGroup>();
-            _addedGroup = _hiddenGroup == null;
-            if (_addedGroup) _hiddenGroup = container.AddComponent<CanvasGroup>();
-            _groupAlpha = _hiddenGroup.alpha;
-            _groupBlocks = _hiddenGroup.blocksRaycasts;
-            _groupInteractable = _hiddenGroup.interactable;
-            _hiddenGroup.alpha = 0f;
-            _hiddenGroup.blocksRaycasts = false;
-            _hiddenGroup.interactable = false;
-
-            var input = panel.SearchInput;
-            if (input != null)
-            {
-                _searchInputTouched = true;
-                _searchInputWasEnabled = input.enabled;
-                input.DeactivateInputField(false);
-                input.enabled = false;
-            }
-        }
-
-        private static void RestoreVanillaSearch()
-        {
-            try
-            {
-                if (_hiddenGroup != null)
-                {
-                    if (_addedGroup) UnityEngine.Object.Destroy(_hiddenGroup);
-                    else
-                    {
-                        _hiddenGroup.alpha = _groupAlpha;
-                        _hiddenGroup.blocksRaycasts = _groupBlocks;
-                        _hiddenGroup.interactable = _groupInteractable;
-                    }
-                }
-            }
-            catch (Exception e) { Core.Log.Warning("The game's item grid could not be made visible again; it may stay hidden until the game restarts: " + e.Message); }
-
-            try
-            {
-                if (_searchInputTouched && _panel != null && _panel.SearchInput != null)
-                    _panel.SearchInput.enabled = _searchInputWasEnabled;
-            }
-            catch (Exception e) { Core.Log.Warning("The game's search field could not be switched back on: " + e.Message); }
-
-            _hiddenGroup = null;
-            _addedGroup = false;
-            _searchInputTouched = false;
-        }
-
         private static void Teardown()
         {
-            try { _window?.Destroy(); }
-            catch (Exception e) { Core.Log.Warning("The picker window could not be destroyed cleanly: " + e.Message); }
-            RestoreVanillaSearch();
+            try { _window?.Close(); }
+            catch (Exception e) { Core.Log.Warning("The game's item window could not be put back to its own size; it stays large until the save is loaded again: " + e.Message); }
             _window = null;
             _session = null;
             _panel = null;

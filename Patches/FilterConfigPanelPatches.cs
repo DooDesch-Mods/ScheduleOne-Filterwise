@@ -85,7 +85,7 @@ namespace Filterwise.Patches
 
     /// <summary>
     /// Escape and the window's own close both go through <c>CloseSearch</c> (FilterConfigPanel.cs:161-179, :248-269).
-    /// A close the picker did not start cancels it. One of vanilla's five calls is compiled away in IL2CPP (the
+    /// The picker leaves with it. One of vanilla's five calls is compiled away in IL2CPP (the
     /// wrapper reports CallerCount 4), which <see cref="PickerController.Tick"/> catches.
     /// </summary>
     [HarmonyPatch(typeof(FilterConfigPanel), nameof(FilterConfigPanel.CloseSearch))]
@@ -99,13 +99,21 @@ namespace Filterwise.Patches
     }
 
     /// <summary>
-    /// The window closes itself on a mouse-up outside its own rect (FilterConfigPanel.cs:181-209), and the picker's
-    /// card is outside it. While the picker is up that check is held off; the picker's scrim takes those clicks.
+    /// The window closes itself on a mouse-up outside its own rect (FilterConfigPanel.cs:181-209), also when the press
+    /// began inside, such as a scrollbar drag that ends beside the window. That one mouse-up is held back.
     /// </summary>
     [HarmonyPatch(typeof(FilterConfigPanel), "Update")]
     internal static class Fw_FilterConfigPanel_Update_Patch
     {
-        private static bool Prefix() => !PickerController.IsOpen;
+        private static bool Prefix() => !PickerController.HoldBackOutsideClick();
+    }
+
+    /// <summary>The window redraws its list on every change of the filter (FilterConfigPanel.cs:228, :450); the picker's
+    /// ticks follow.</summary>
+    [HarmonyPatch(typeof(FilterConfigPanel), nameof(FilterConfigPanel.RefreshDisplay))]
+    internal static class Fw_FilterConfigPanel_RefreshDisplay_Patch
+    {
+        private static void Postfix() => PickerController.OnFilterChanged();
     }
 
     /// <summary>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DooDesch.Localization;
 using Il2CppScheduleOne.Product;
 using TypeContainer = Il2CppScheduleOne.UI.Phone.ProductManagerApp.ProductTypeContainer;
 
@@ -52,10 +53,10 @@ namespace Filterwise.Products
         {
             switch (m)
             {
-                case SortMode.Name: return "A-Z";
-                case SortMode.RankUp: return (Label ?? "rank") + " up";
-                case SortMode.RankDown: return (Label ?? "rank") + " down";
-                default: return "default";
+                case SortMode.Name: return L10n.T("A-Z");
+                case SortMode.RankUp: return L10n.T("{0} up", Label ?? L10n.T("Rank"));
+                case SortMode.RankDown: return L10n.T("{0} down", Label ?? L10n.T("Rank"));
+                default: return L10n.T("default");
             }
         }
     }
