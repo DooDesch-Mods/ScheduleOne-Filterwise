@@ -609,6 +609,12 @@ namespace Filterwise.Debugging
                     w.VisibleRange(out int first, out int last);
                     Say("fwui: rows " + first + "-" + last + " on screen.");
                     break;
+                case "sweep":
+                    if (SweepTest.Running) { Complain("fwui: a sweep is running."); return; }
+                    if (!float.TryParse(arg, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float seconds) || seconds <= 0f) seconds = 5f;
+                    SweepTest.Start(seconds, Say);
+                    Say("fwui: measuring " + seconds + " s at rest and " + seconds + " s of sweeping; the result follows in the log.");
+                    break;
                 case "pace":
                     if (!float.TryParse(arg, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float pace) || pace <= 0f) { Complain("fwui: pace needs a number above 0; 1 is real speed."); return; }
                     PickerMotion.Pace = pace;
@@ -619,7 +625,7 @@ namespace Filterwise.Debugging
                     Say("fwui: closed.");
                     break;
                 default:
-                    Complain("fwui: use search <text> | enter | tick <itemId> | all <heading> | fold <heading> | scroll <n> | pace <x> | close.");
+                    Complain("fwui: use search <text> | enter | tick <itemId> | all <heading> | fold <heading> | scroll <n> | pace <x> | sweep [seconds] | close.");
                     break;
             }
         }

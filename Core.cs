@@ -1,6 +1,9 @@
 using Filterwise.Bridge;
 using Filterwise.Catalogue;
 using MelonLoader;
+#if SNITCH
+using Snitch.Api;
+#endif
 
 [assembly: MelonInfo(typeof(Filterwise.Core), "Filterwise", DooDesch.ModVersion.Current, "DooDesch", "https://github.com/DooDesch-Mods/ScheduleOne-Filterwise")]
 [assembly: MelonGame("TVGS", "Schedule I")]
@@ -37,10 +40,23 @@ namespace Filterwise
 
         public override void OnUpdate()
         {
+#if DEBUG
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+#if SNITCH
+            using (Profiler.Sample("Filterwise.Picker"))
+#endif
             Filterwise.Picker.PickerController.Tick();
+#if DEBUG
+            Filterwise.Debugging.SweepTest.OwnMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+#endif
+#if SNITCH
+            using (Profiler.Sample("Filterwise.Products"))
+#endif
             Filterwise.Products.ProductsController.Tick();
 #if DEBUG
             Filterwise.Debugging.TestKit.Tick();
+            Filterwise.Debugging.SweepTest.Tick();
             Filterwise.Debugging.TestKit.FlushToConsole();
 #endif
         }

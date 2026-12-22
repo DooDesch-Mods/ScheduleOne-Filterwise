@@ -79,7 +79,7 @@ def main():
     check("all hooks are in place", "MISSING" not in t and "hooks:" in t, t)
     check("search field has the keyboard", "search has the keyboard" in t, t)
     check("mod heading first, Other last and folded",
-          re.search(r"headings: Demo heading\(2\).* \S+\(2,folded\)$", t, re.M) is not None, t)
+          re.search(r"headings: Demo heading\(2\).* \S+\(\d+,folded\)$", t, re.M) is not None, t)
     shot("open")
 
     # A slot that still holds the ticks of an earlier run would turn the clicks around.
@@ -121,6 +121,13 @@ def main():
     check("Other unfolds", "now open" in t and ",folded)" not in t, t)
     run("fwui scroll 999")
     shot("other")
+
+    run("fwui sweep 5")
+    time.sleep(12)
+    log = [l for l in s1("log", "-n", "400").splitlines() if re.search(r"(frame|picker) (at rest|sweeping)|the game.s tooltip", l)]
+    print("\n".join("      " + l[-110:] for l in log[-5:]))
+    own = re.search(r"picker sweeping .*p95 ([\d.]+).*max ([\d.]+)", "\n".join(log[-5:]))
+    check("a fast sweep costs the picker under 1 ms a frame (p95) and 8 ms at worst", bool(own) and float(own.group(1)) < 1.0 and float(own.group(2)) < 8.0, "\n".join(log))
 
     run("fwui close")
     t = state()

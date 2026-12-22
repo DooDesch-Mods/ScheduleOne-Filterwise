@@ -93,12 +93,13 @@ namespace Filterwise.Picker
             public GameObject Go;
             public RectTransform Rt;
             public readonly Tile[] Tiles = new Tile[PickerSession.Columns];
+            public bool Bound;
+            public float Top;
         }
 
         private sealed class Tile
         {
             public GameObject Go;
-            public RectTransform Rt;
             public Button Btn;
             public GameObject On;
             public GameObject Over;
@@ -176,7 +177,8 @@ namespace Filterwise.Picker
             HudPrimitives.Stretch(_empty.rectTransform, 8f, 0f, 8f, 0f);
             _empty.gameObject.SetActive(false);
 
-            _motion = new PickerMotion(_box, _list.GetComponent<RectTransform>());
+            PickerSounds.Prepare();
+            _motion = new PickerMotion(_box, _list.GetComponent<RectTransform>(), _gameList.transform, _search);
 
             _search.onSubmit.AddListener((UnityAction<string>)new Action<string>(_ => onEnter()));
         }
@@ -389,6 +391,9 @@ namespace Filterwise.Picker
         private void Hovering()
         {
             Vector3 mouse = Input.mousePosition;
+#if DEBUG
+            if (DebugPointer.HasValue) mouse = DebugPointer.Value;
+#endif
             if (mouse == _mouseAt) return;
             _mouseAt = mouse;
             CatalogueEntry at = EntryAt(mouse);
@@ -397,15 +402,20 @@ namespace Filterwise.Picker
             if (at != null) PickerSounds.Play(PickerSounds.Tick);
         }
 
-        private CatalogueEntry EntryAt(Vector2 screenPoint)
+        private CatalogueEntry EntryAt(Vector2 screenPoint) => TileAt(screenPoint)?.Entry;
+
+        /// <summary>One conversion into the list's own space, then plain arithmetic: it runs on every mouse move.</summary>
+        private Tile TileAt(Vector2 screenPoint)
         {
             if (!RectTransformUtility.RectangleContainsScreenPoint(_viewport, screenPoint, null)) return null;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_content, screenPoint, null, out Vector2 local)) return null;
+            float x = local.x - _content.rect.xMin - LeftPad;
+            int column = Mathf.FloorToInt(x / TileW);
+            if (column < 0 || column >= PickerSession.Columns) return null;
+            float y = -local.y;
             foreach (TileRowView r in _tileRows)
-            {
-                if (!r.Go.activeSelf || !RectTransformUtility.RectangleContainsScreenPoint(r.Rt, screenPoint, null)) continue;
-                foreach (Tile t in r.Tiles)
-                    if (t.Go.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(t.Rt, screenPoint, null)) return t.Entry;
-            }
+                if (r.Bound && y >= r.Top && y < r.Top + PickerSession.TileRowH)
+                    return r.Tiles[column].Entry != null ? r.Tiles[column] : null;
             return null;
         }
 
@@ -433,7 +443,11 @@ namespace Filterwise.Picker
                 }
             }
             for (; h < _headers.Count; h++) SetActive(_headers[h].Go, false);
-            for (; t < _tileRows.Count; t++) SetActive(_tileRows[t].Go, false);
+            for (; t < _tileRows.Count; t++)
+            {
+                _tileRows[t].Bound = false;
+                SetActive(_tileRows[t].Go, false);
+            }
         }
 
         private void BindHeader(HeaderView v, PickerRow row, int index)
@@ -454,6 +468,8 @@ namespace Filterwise.Picker
         {
             SetActive(v.Go, true);
             v.Rt.anchoredPosition = new Vector2(LeftPad, -row.Top);
+            v.Bound = true;
+            v.Top = row.Top;
             for (int c = 0; c < v.Tiles.Length; c++)
             {
                 Tile tile = v.Tiles[c];
@@ -498,6 +514,35 @@ namespace Filterwise.Picker
         }
 
         internal TMP_InputField Search => _search;
+
+        /// <summary>Stands in for the mouse during a sweep measurement.</summary>
+        internal Vector2? DebugPointer;
+
+        /// <summary>The screen point over a column, a number of tile heights below the top of the list; false below its end.</summary>
+        internal bool DebugSweepPoint(int column, int step, out Vector2 at)
+        {
+            Rect view = _viewport.rect;
+            float down = PickerSession.TileRowH * (step + 0.5f);
+            bool inside = down < view.height;
+            if (!inside) down = PickerSession.TileRowH * 0.5f;
+            Vector3 world = _viewport.TransformPoint(new Vector3(view.xMin + LeftPad + TileW * (column + 0.5f), view.yMax - down, 0f));
+            at = new Vector2(world.x, world.y);
+            return inside;
+        }
+
+        internal void DebugScrollBy(float by)
+        {
+            float max = Mathf.Max(0f, _session.Height - _viewport.rect.height);
+            float y = _content.anchoredPosition.y;
+            _content.anchoredPosition = new Vector2(0f, y >= max ? 0f : Mathf.Min(max, y + by));
+        }
+
+        internal Button DebugTileAt(Vector2 at, out Tooltip tip)
+        {
+            Tile t = TileAt(at);
+            tip = t?.Tip;
+            return t?.Btn;
+        }
 
         internal string PlaceText() => _box.rect.width + "x" + _box.rect.height + " at " + _box.anchoredPosition + (_box.anchoredPosition.x < 0f ? " (left)" : " (right)");
 #endif
@@ -571,7 +616,6 @@ namespace Filterwise.Picker
             t.Btn = NewButton(parent, "tile" + column, () => { if (t.Entry != null) _onItem(t.Entry); });
             t.Go = t.Btn.gameObject;
             RectTransform rt = t.Go.GetComponent<RectTransform>();
-            t.Rt = rt;
             rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0f, 1f);
             rt.anchoredPosition = new Vector2(column * TileW + 1f, -1f);

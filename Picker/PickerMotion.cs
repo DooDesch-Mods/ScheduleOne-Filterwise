@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Filterwise.Catalogue;
+using Il2CppTMPro;
 using UnityEngine.UI;
 
 namespace Filterwise.Picker
@@ -10,7 +11,7 @@ namespace Filterwise.Picker
     /// again, and an item that goes onto the filter hops once. The times are those of Clipwise's picker.
     ///
     /// Nothing waits for a movement. The game closes its search container at once, as always; what folds shut is a
-    /// sheet of paper with the list on it, which takes no clicks.
+    /// lifeless copy of the window with the list on it, which takes no clicks.
     /// </summary>
     internal sealed class PickerMotion
     {
@@ -24,25 +25,75 @@ namespace Filterwise.Picker
         private readonly RectTransform _box;
         private readonly RectTransform _list;
         private readonly Transform _listHome;
-        private readonly Vector2 _listMin, _listMax;
         private readonly int _listIndex;
+        private readonly TMP_InputField _search;
 
         private float _openedAt = -1f;
         private float _closedAt = -1f;
         private Vector2 _rest;
         private float _width;
-        private RectTransform _sheet;
+        private readonly RectTransform _sheet;
+        private readonly Transform _sheetHome;
+        private readonly TMP_Text _sheetText;
+        private readonly GameObject _sheetHint;
 
         private readonly Dictionary<string, float> _pops = new(StringComparer.Ordinal);
 
-        internal PickerMotion(RectTransform box, RectTransform list)
+        /// <param name="list">The picker's own list, inside the window.</param>
+        /// <param name="gameList">The game's list beside it, which the copy does not need.</param>
+        internal PickerMotion(RectTransform box, RectTransform list, Transform gameList, TMP_InputField search)
         {
             _box = box;
             _list = list;
             _listHome = list.parent;
             _listIndex = list.GetSiblingIndex();
-            _listMin = list.offsetMin;
-            _listMax = list.offsetMax;
+            _search = search;
+
+            // Copied while inactive, so none of the copied scripts wakes up before it is removed.
+            bool active = box.gameObject.activeSelf;
+            if (active) box.gameObject.SetActive(false);
+            GameObject copy;
+            try { copy = UnityEngine.Object.Instantiate(box.gameObject, box.parent); }
+            finally { if (active) box.gameObject.SetActive(true); }
+            copy.name = "Filterwise.Sheet";
+            try
+            {
+                _sheet = copy.GetComponent<RectTransform>();
+                _sheetHome = Same(_listHome);
+                _sheetText = Same(search.textComponent != null ? search.textComponent.transform : null)?.GetComponent<TMP_Text>();
+                _sheetHint = Same(search.placeholder != null ? search.placeholder.transform : null)?.gameObject;
+
+                Transform listCopy = Same(list), gameCopy = Same(gameList);
+                UnityEngine.Object.DestroyImmediate(listCopy.gameObject);
+                UnityEngine.Object.DestroyImmediate(gameCopy.gameObject);
+                foreach (MonoBehaviour script in copy.GetComponentsInChildren<MonoBehaviour>(true))
+                    if (script != null && script.TryCast<Graphic>() == null && script.TryCast<Mask>() == null && script.TryCast<RectMask2D>() == null)
+                        UnityEngine.Object.DestroyImmediate(script);
+                CanvasGroup group = copy.GetComponent<CanvasGroup>();
+                if (group == null) group = copy.AddComponent<CanvasGroup>();
+                // Only the clicks: a group that is not interactable would tint every button as disabled.
+                group.blocksRaycasts = false;
+            }
+            catch
+            {
+                UnityEngine.Object.Destroy(copy);
+                throw;
+            }
+        }
+
+        /// <summary>The counterpart in the copy of something inside the window.</summary>
+        private Transform Same(Transform inBox)
+        {
+            if (inBox == null) return null;
+            var way = new List<int>();
+            for (Transform t = inBox; t.Pointer != _box.Pointer; t = t.parent)
+            {
+                if (t.parent == null) throw new InvalidOperationException("'" + inBox.name + "' is not inside the filter window's search");
+                way.Add(t.GetSiblingIndex());
+            }
+            Transform at = _sheet;
+            for (int i = way.Count - 1; i >= 0; i--) at = at.GetChild(way[i]);
+            return at;
         }
 
         /// <summary>True while the sheet folds shut; the list belongs to it until then.</summary>
@@ -66,16 +117,16 @@ namespace Filterwise.Picker
             StopOpen();
             if (!_box.parent.gameObject.activeInHierarchy) return;
 
-            if (_sheet == null) _sheet = NewSheet();
-            _sheet.anchorMin = _box.anchorMin;
-            _sheet.anchorMax = _box.anchorMax;
-            _sheet.pivot = _box.pivot;
             _sheet.sizeDelta = _box.sizeDelta;
             _sheet.anchoredPosition = _rest;
             _sheet.localScale = Vector3.one;
             _sheet.gameObject.SetActive(true);
             _sheet.SetAsLastSibling();
-            _list.SetParent(_sheet, true);
+            string typed = _search.text;
+            if (_sheetText != null) _sheetText.text = typed;
+            if (_sheetHint != null) _sheetHint.SetActive(string.IsNullOrEmpty(typed));
+            _list.SetParent(_sheetHome, false);
+            _list.SetAsLastSibling();
             // Folding from where the window is: closing during the opening fold continues from there.
             _closedAt = Time.unscaledTime - CloseTime * Mathf.Pow(1f - from, 1f / 3f);
             Step();
@@ -108,9 +159,6 @@ namespace Filterwise.Picker
             _list.gameObject.SetActive(false);
             _list.SetParent(_listHome, false);
             _list.SetSiblingIndex(_listIndex);
-            _list.localScale = Vector3.one;
-            _list.offsetMin = _listMin;
-            _list.offsetMax = _listMax;
             if (_sheet != null) _sheet.gameObject.SetActive(false);
         }
 
@@ -129,31 +177,6 @@ namespace Filterwise.Picker
             float side = _rest.x < 0f ? 1f : -1f;
             sheet.localScale = new Vector3(width, 1f, 1f);
             sheet.anchoredPosition = new Vector2(_rest.x + side * (1f - width) * _width * 0.5f, _rest.y);
-        }
-
-        /// <summary>An empty copy of the window's paper that lets every click through.</summary>
-        private RectTransform NewSheet()
-        {
-            var go = new GameObject("Filterwise.Sheet");
-            go.transform.SetParent(_box.parent, false);
-            go.layer = _box.gameObject.layer;
-            RectTransform rt = go.AddComponent<RectTransform>();
-            CanvasGroup group = go.AddComponent<CanvasGroup>();
-            group.blocksRaycasts = false;
-            group.interactable = false;
-
-            Image paper = _box.GetComponent<Image>();
-            if (paper != null)
-            {
-                Image copy = go.AddComponent<Image>();
-                copy.sprite = paper.sprite;
-                copy.type = paper.type;
-                copy.pixelsPerUnitMultiplier = paper.pixelsPerUnitMultiplier;
-                copy.color = paper.color;
-                copy.material = paper.material;
-            }
-            else Core.Log.Warning("The filter window's search has no background of its own; the picker folds shut without paper.");
-            return rt;
         }
 
         // ---- ticks ---------------------------------------------------------------------------------------------

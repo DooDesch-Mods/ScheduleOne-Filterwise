@@ -45,8 +45,6 @@ namespace Filterwise.Picker
         private const float TickGap = 0.045f;
 
         private static readonly Dictionary<string, AudioClip> Found = new(StringComparer.Ordinal);
-        // Searching all loaded clips is too slow to repeat on every hover, so a clip that was not found stays silent.
-        private static readonly HashSet<string> Missing = new(StringComparer.Ordinal);
         private static readonly HashSet<string> Warned = new(StringComparer.Ordinal);
         private static AudioSource _source;
         private static float _lastTick;
@@ -54,6 +52,36 @@ namespace Filterwise.Picker
 
         /// <summary>How often each sound was played, for the state command.</summary>
         internal static int Pages, Ticks, Marks;
+
+        /// <summary>
+        /// Finds every clip at once and loads its samples. Searching all loaded clips takes long enough to be felt, so
+        /// it happens while the window is built and never while the pointer moves.
+        /// </summary>
+        internal static void Prepare()
+        {
+            try
+            {
+                var wanted = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (Sound s in new[] { Page, Tick, Mark })
+                    foreach (string clip in s.Clips)
+                        if (!Found.TryGetValue(clip, out AudioClip known) || known == null) wanted[clip] = s.Resource;
+                if (wanted.Count == 0) return;
+
+                var loaded = Resources.FindObjectsOfTypeAll<AudioClip>();
+                for (int i = 0; loaded != null && i < loaded.Length && wanted.Count > 0; i++)
+                    if (loaded[i] != null && wanted.Remove(loaded[i].name)) Found[loaded[i].name] = loaded[i];
+
+                foreach (KeyValuePair<string, string> w in wanted)
+                {
+                    AudioClip clip = w.Value != null ? InResource(w.Key, w.Value) : null;
+                    if (clip != null) Found[w.Key] = clip;
+                    else WarnOnce(w.Key, "The game sound '" + w.Key + "' was not found, so it stays silent.");
+                }
+                foreach (AudioClip clip in Found.Values) if (clip != null) clip.LoadAudioData();
+                Source();
+            }
+            catch (Exception e) { WarnOnce("prepare", "The picker's sounds could not be prepared, so it stays silent: " + e.Message); }
+        }
 
         /// <summary>Never throws: a sound that fails must not stop the click that caused it.</summary>
         internal static void Play(Sound sound)
@@ -66,8 +94,8 @@ namespace Filterwise.Picker
                     _lastTick = Time.unscaledTime;
                 }
 
-                AudioClip clip = Find(sound.Clips[_turn++ % sound.Clips.Length], sound.Resource);
-                if (clip == null) return;
+                // A clip that Prepare did not find was reported there.
+                if (!Found.TryGetValue(sound.Clips[_turn++ % sound.Clips.Length], out AudioClip clip) || clip == null) return;
 
                 AudioSource source = Source();
                 source.volume = Singleton<AudioManager>.InstanceExists ? Singleton<AudioManager>.Instance.GetVolume(EAudioType.FX) : 1f;
@@ -80,33 +108,13 @@ namespace Filterwise.Picker
             catch (Exception e) { WarnOnce(sound.Name, "The '" + sound.Name + "' sound could not be played: " + e.Message); }
         }
 
-        private static AudioClip Find(string clipName, string resource)
+        private static AudioClip InResource(string clipName, string resource)
         {
-            if (Found.TryGetValue(clipName, out AudioClip known) && known != null) return known;
-            if (Missing.Contains(clipName)) return null;
-
-            AudioClip clip = null;
-            var loaded = Resources.FindObjectsOfTypeAll<AudioClip>();
-            for (int i = 0; loaded != null && i < loaded.Length; i++)
-                if (loaded[i] != null && loaded[i].name == clipName) { clip = loaded[i]; break; }
-
-            if (clip == null && resource != null)
-            {
-                GameObject holder = Resources.Load<GameObject>(resource);
-                var sources = holder != null ? holder.GetComponentsInChildren<AudioSource>(true) : null;
-                for (int i = 0; sources != null && i < sources.Length; i++)
-                    if (sources[i].clip != null && sources[i].clip.name == clipName) { clip = sources[i].clip; break; }
-            }
-
-            if (clip == null)
-            {
-                Missing.Add(clipName);
-                WarnOnce(clipName, "The game sound '" + clipName + "' was not found, so it stays silent.");
-                return null;
-            }
-
-            Found[clipName] = clip;
-            return clip;
+            GameObject holder = Resources.Load<GameObject>(resource);
+            var sources = holder != null ? holder.GetComponentsInChildren<AudioSource>(true) : null;
+            for (int i = 0; sources != null && i < sources.Length; i++)
+                if (sources[i].clip != null && sources[i].clip.name == clipName) return sources[i].clip;
+            return null;
         }
 
         /// <summary>A flat source of the mod's own. A bare Unity source ignores the player's sound sliders, so it is
