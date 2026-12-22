@@ -9,6 +9,8 @@ Set a storage filter in seconds, and find any product in the Products app.
 ![MelonLoader](https://img.shields.io/badge/MelonLoader-0.7.3+-green)
 [![Discord](https://mods.doodesch.de/img/badge.svg)](https://mods.doodesch.de) [![Polyfill](https://polyfill.doomods.com/badge/filterwise.svg)](https://polyfill.doomods.com/mod/filterwise)
 
+![Filterwise](https://raw.githubusercontent.com/DooDesch-Mods/ScheduleOne-Filterwise/main/docs/img/header.jpg)
+
 ## Storage, stations and vehicles
 
 Open a slot's filter, pick whitelist or blacklist, then press **+ Add**.
@@ -34,6 +36,12 @@ A search field and six buttons above your products:
 - Listed or unlisted
 - Sort
 - Effects (a product must have every effect you tick)
+
+## Screenshots
+
+![Items ticked one after the other](https://raw.githubusercontent.com/DooDesch-Mods/ScheduleOne-Filterwise/main/docs/img/item-picker.jpg)
+
+![Products app with search and filter buttons](https://raw.githubusercontent.com/DooDesch-Mods/ScheduleOne-Filterwise/main/docs/img/products-app.jpg)
 
 ## Requirements
 
