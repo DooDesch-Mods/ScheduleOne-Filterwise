@@ -54,7 +54,7 @@ A search field and six buttons above your products:
 
 ### Recommended: Nexus Mods
 
-Install with Vortex, or put `Filterwise.dll` into the game's `Mods` folder.
+Install [Filterwise](https://www.nexusmods.com/schedule1/mods/3505) with Vortex, or put `Filterwise.dll` into the game's `Mods` folder.
 
 ### Thunderstore mod manager
 
@@ -92,7 +92,7 @@ Filters.Heading("author.mymod", "strains", "My Strains", sortOrder: 100)
 
 ## Credits
 
-Built by DooDesch. This mod is written with help from generative AI tools (Anthropic Claude, OpenAI Codex).
+Built by DooDesch. The check mark icon is from [Lucide](https://lucide.dev) (ISC). This mod is written with help from generative AI tools (Anthropic Claude, OpenAI Codex).
 
 ## License
 
