@@ -3,11 +3,6 @@
   <!-- Shared release hardening: strip Release debug info + assembly identity, cuts AV false positives (see Workspace/build/Hardening.props). -->
   <Import Project="$(MSBuildThisFileDirectory)../Workspace/build/Hardening.props" Condition="Exists('$(MSBuildThisFileDirectory)../Workspace/build/Hardening.props')" />
   <Import Project="$(MSBuildThisFileDirectory)Workspace/build/Hardening.props" Condition="Exists('$(MSBuildThisFileDirectory)Workspace/build/Hardening.props')" />
-  <!-- The repository is private: the DLL license notice points to support instead of the source. -->
-  <PropertyGroup>
-    <SourceNoticePrivate>true</SourceNoticePrivate>
-  </PropertyGroup>
-
   <!--
     Filterwise - MelonLoader mod for Schedule I.
 
