@@ -93,7 +93,7 @@ namespace Filterwise.Debugging
               + "  fwpick [fail|pad]   open the nearest storage filter and press Add (fail: force the fallback, pad: route as gamepad)\n"
               + "  fwstate      which window opened and why, catalogue, ticked items, visible rows, last write\n"
               + "  fwui search <text> | enter | tick <itemId> | all <heading> | fold <heading> | scroll <n> | close   (tick, all and fold press the button on screen)\n"
-              + "  fwdemo [off] a demo heading claiming ogkush and sourdiesel; cocaine and meth count as mod items (Other)\n"
+              + "  fwdemo [off|<name>] a demo heading claiming ogkush and sourdiesel; cocaine and meth count as mod items (Other)\n"
               + "  fwpicker on|off   use the picker or the game's own window\n"
               + "  fwprod on|off      switch the Products app filters on or off (on by default)\n"
               + "  fwprod state       switch, filter, rows shown, timing, selected product\n"
@@ -626,9 +626,16 @@ namespace Filterwise.Debugging
                 Say("fwdemo: demo heading removed; no item counts as a mod item.");
                 return;
             }
-            Headings.RegisterHeading(DemoSource, "demo", "Demo heading", 10);
+            // With a name the heading stands alone, for public screenshots: no vanilla item is shown as a mod item.
+            string name = parts.Length > 1 ? string.Join(" ", parts, 1, parts.Length - 1) : null;
+            Headings.RegisterHeading(DemoSource, "demo", name ?? "Demo heading", 10);
             Headings.ClaimItem(DemoSource, "demo", "ogkush");
             Headings.ClaimItem(DemoSource, "demo", "sourdiesel");
+            if (name != null)
+            {
+                Say("fwdemo: '" + name + "' claims ogkush and sourdiesel. Takes effect on the next open.");
+                return;
+            }
             FilterCatalogue.DebugTreatAsModded.Add("cocaine");
             FilterCatalogue.DebugTreatAsModded.Add("meth");
             Say("fwdemo: 'Demo heading' claims ogkush and sourdiesel; cocaine and meth count as mod items and go under Other. Takes effect on the next open.");
@@ -657,7 +664,7 @@ namespace Filterwise.Debugging
             foreach (Heading h in Headings.Ordered())
             {
                 perHeading.TryGetValue(h.Key, out int count);
-                sb.Append("\n  ").Append(h.Key).Append("  '").Append(h.Label).Append("'  sort ")
+                sb.Append("\n  ").Append(h.Key).Append("  '").Append(h.Shown).Append("'  sort ")
                   .Append(h.SortOrder == int.MaxValue ? "last" : h.SortOrder.ToString())
                   .Append(h.FoldedByDefault ? "  folded" : "")
                   .Append("  items ").Append(h.Key == Headings.OtherKey ? "(unclaimed)" : count.ToString());
