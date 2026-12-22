@@ -17,11 +17,10 @@ Set a storage filter in seconds, and find any product in the Products app.
 
 Open a slot's filter, pick whitelist or blacklist, then press **+ Add**.
 
-- **Click an item** and it is on the filter. Click again to take it off.
+- **Click an item** and it is on the filter, no Apply button.
 - **Type a name and press Enter** to tick the first match. Type the next name right away.
 - **All** ticks a whole group, or unticks it.
 - **Hover an item** to read its name.
-- **Esc** or a click outside closes the window.
 
 Items from mods that support Filterwise get their own group at the top. Other modded items are under "Other" at the
 bottom, folded shut.
@@ -68,7 +67,7 @@ Download the ZIP from [GitHub Releases](https://github.com/DooDesch-Mods/Schedul
 
 ## Multiplayer
 
-Filters are the game's own, so they work with players who do not have the mod.
+Other players do not need the mod.
 
 ## Languages
 
