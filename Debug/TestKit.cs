@@ -55,7 +55,7 @@ namespace Filterwise.Debugging
             if (parts.Length == 0) return false;
             string cmd = parts[0].ToLowerInvariant();
             if (cmd != "fwhelp" && cmd != "fwheadings" && cmd != "fwselftest" && cmd != "fwpick" && cmd != "fwstate"
-                && cmd != "fwui" && cmd != "fwdemo" && cmd != "fwpicker" && cmd != "fwprod") return false;
+                && cmd != "fwui" && cmd != "fwdemo" && cmd != "fwpicker" && cmd != "fwprod" && cmd != "fwdump") return false;
 
             // Both SubmitCommand overloads can fire for one submission (the string body calls the list body), so
             // the side effects run once per identical command and frame.
@@ -77,6 +77,7 @@ namespace Filterwise.Debugging
                     case "fwdemo": Demo(parts); break;
                     case "fwpicker": PickerSwitch(parts); break;
                     case "fwprod": Prod(parts); break;
+                    case "fwdump": Dump(); break;
                 }
             }
             catch (Exception e) { Complain("console command '" + cmd + "' failed: " + e); }
@@ -90,17 +91,18 @@ namespace Filterwise.Debugging
               + "  fwheadings   registered headings and their claimed items\n"
               + "  fwselftest   register a test heading through the API bridge and check it\n"
               + "  fwpick [fail|pad]   open the nearest storage filter and press Add (fail: force the fallback, pad: route as gamepad)\n"
-              + "  fwstate      which window opened and why, catalogue, ticked items, visible rows, last apply\n"
-              + "  fwui search <text> | tick <itemId> | fold <heading> | row <n> | scroll <n> | apply | cancel\n"
+              + "  fwstate      which window opened and why, catalogue, ticked items, visible rows, last write\n"
+              + "  fwui search <text> | enter | tick <itemId> | all <heading> | fold <heading> | scroll <n> | close   (tick, all and fold press the button on screen)\n"
               + "  fwdemo [off] a demo heading claiming ogkush and sourdiesel; cocaine and meth count as mod items (Other)\n"
               + "  fwpicker on|off   use the picker or the game's own window\n"
               + "  fwprod on|off      switch the Products app filters on or off (on by default)\n"
               + "  fwprod state       switch, filter, rows shown, timing, selected product\n"
               + "  fwprod search <text> | type <drug|all> | listed on|unlisted|off | fav on|off | sort default|az|up|down | clear\n"
               + "  fwprod effect list | open | close | clear | <id or name> (ticks or unticks, several allowed)\n"
-              + "  fwprod chip fav|type|listed|sort|effect   press a chip through its click listener\n"
+              + "  fwprod chip fav|type|mod|listed|sort|effect   press a chip through its click listener\n"
               + "  fwprod rank demo|off   register a test rank (ID length) for sort up/down, or drop it\n"
-              + "  fwprod select <productId>");
+              + "  fwprod select <productId>\n"
+              + "  fwdump       the filter window's objects with size, colour, sprite and font");
         }
 
         // ---- Products app ---------------------------------------------------------------------------------
@@ -171,7 +173,7 @@ namespace Filterwise.Debugging
                 {
                     var bar = Filterwise.Products.ProductsController.Bar;
                     if (bar == null) { Complain("fwprod chip: the chips are not there; fwprod on, then open the Products app."); return; }
-                    if (!bar.PressChip(a)) { Complain("fwprod chip: no chip '" + a + "'; use fav, type, listed, sort or effect."); return; }
+                    if (!bar.PressChip(a)) { Complain("fwprod chip: no chip '" + a + "'; use fav, type, mod, listed, sort or effect."); return; }
                     Say("fwprod chip " + a + " pressed -> " + Filterwise.Products.ProductsController.ResultLine());
                     Say("fwprod controls: " + bar.Describe());
                     return;
@@ -296,7 +298,7 @@ namespace Filterwise.Debugging
         {
             string force = parts.Length > 1 ? parts[1].ToLowerInvariant() : null;
             if (force != null && force != "fail" && force != "pad") { Complain("fwpick: unknown option '" + parts[1] + "'; use fail or pad."); return; }
-            if (PickerController.IsOpen) { Complain("fwpick: the picker is already open; fwui cancel closes it."); return; }
+            if (PickerController.IsOpen) { Complain("fwpick: the picker is already open; fwui close closes it."); return; }
             if (_pickStage != 0) { Complain("fwpick: a pick is already running (step " + _pickStage + ")."); return; }
             _pickForce = force;
 
@@ -396,6 +398,8 @@ namespace Filterwise.Debugging
                         if (panel == null || !panel.IsOpen) { Complain("fwpick: step 3 stopped, the filter window did not open."); _pickStage = 0; return; }
                         if (panel.OpenSlot == null) { Complain("fwpick: step 3 stopped, the filter window is open without a slot."); _pickStage = 0; return; }
                         Say("fwpick: step 3, pressing Add" + (_pickForce != null ? " (forced: " + _pickForce + ")" : "") + ".");
+                        // Without a type the game covers the Add button.
+                        if (panel.OpenSlot.PlayerFilter.Type == SlotFilter.EType.None) panel.FilterModeSelected(SlotFilter.EType.Whitelist);
                         PickerController.DebugForce = _pickForce;
                         panel.AddClicked();
                         _pickStage = 4; _pickWait = 2;
@@ -412,6 +416,51 @@ namespace Filterwise.Debugging
                 Complain("fwpick failed at step " + _pickStage + ": " + e);
                 _pickStage = 0;
             }
+        }
+
+        /// <summary>The game's filter window and its row prefabs as a tree, for a control that has to match them.</summary>
+        private static void Dump()
+        {
+            FilterConfigPanel panel = Panel();
+            if (panel == null) { Complain("fwdump: the filter window does not exist; load a save first."); return; }
+            Canvas canvas = panel.GetComponentInParent<Canvas>();
+            Say("fwdump: canvas " + (canvas != null ? canvas.name + " " + canvas.renderMode + " scale " + canvas.scaleFactor + " order " + canvas.sortingOrder : "none"));
+            Tree(panel.Rect, 0);
+            Say("fwdump: --- category prefab");
+            Tree(panel.CategoryPrefab.transform, 0);
+            Say("fwdump: --- search item prefab");
+            Tree(panel.SearchItemPrefab.transform, 0);
+            Say("fwdump: --- item entry prefab");
+            Tree(panel.ItemEntryPrefab.transform, 0);
+        }
+
+        private static void Tree(Transform t, int depth)
+        {
+            if (t == null || depth > 9) return;
+            var sb = new StringBuilder("fwdump: ").Append(' ', depth * 2).Append(t.name).Append(t.gameObject.activeSelf ? "" : " (off)");
+            RectTransform rt = t.GetComponent<RectTransform>();
+            if (rt != null)
+                sb.Append(" rect ").Append(rt.rect.width.ToString("0.#")).Append('x').Append(rt.rect.height.ToString("0.#"))
+                  .Append(" at ").Append(rt.anchoredPosition.ToString()).Append(" anchors ").Append(rt.anchorMin.ToString()).Append(rt.anchorMax.ToString())
+                  .Append(" pivot ").Append(rt.pivot.ToString());
+            foreach (Component c in t.GetComponents<Component>())
+            {
+                if (c == null) continue;
+                string type = c.GetIl2CppType().Name;
+                if (type == "RectTransform" || type == "CanvasRenderer") continue;
+                sb.Append(" [").Append(type);
+                var img = c.TryCast<UnityEngine.UI.Image>();
+                if (img != null) sb.Append(" #").Append(ColorUtility.ToHtmlStringRGBA(img.color)).Append(' ').Append(img.sprite != null ? img.sprite.name : "no sprite").Append(' ').Append(img.type).Append(" ppu ").Append(img.pixelsPerUnitMultiplier);
+                var txt = c.TryCast<Il2CppTMPro.TextMeshProUGUI>();
+                if (txt != null) sb.Append(" '").Append(txt.text).Append("' ").Append(txt.font != null ? txt.font.name : "no font").Append(' ').Append(txt.fontSize).Append(' ').Append(txt.fontStyle).Append(" #").Append(ColorUtility.ToHtmlStringRGBA(txt.color)).Append(' ').Append(txt.alignment);
+                var grid = c.TryCast<UnityEngine.UI.GridLayoutGroup>();
+                if (grid != null) sb.Append(" cell ").Append(grid.cellSize.ToString()).Append(" gap ").Append(grid.spacing.ToString());
+                var btn = c.TryCast<UnityEngine.UI.Button>();
+                if (btn != null) sb.Append(' ').Append(btn.transition).Append(" normal #").Append(ColorUtility.ToHtmlStringRGBA(btn.colors.normalColor)).Append(" hover #").Append(ColorUtility.ToHtmlStringRGBA(btn.colors.highlightedColor));
+                sb.Append(']');
+            }
+            Say(sb.ToString());
+            for (int i = 0; i < t.childCount; i++) Tree(t.GetChild(i), depth + 1);
         }
 
         private static void State() => SayLines("fwstate: ", StateText());
@@ -432,7 +481,7 @@ namespace Filterwise.Debugging
               .Append(". Opens ").Append(PickerController.Opens)
               .Append(", last open ").Append(PickerController.LastOpenMs.ToString("0.0")).Append(" ms")
               .Append(", game grid held back ").Append(PickerController.VanillaGridSuppressed).Append("x")
-              .Append(". Last apply: ").Append(PickerController.LastApply).Append('.');
+              .Append(". Last write: ").Append(PickerController.LastWrite).Append('.');
 
             FilterConfigPanel panel = Panel();
             if (panel != null)
@@ -463,7 +512,7 @@ namespace Filterwise.Debugging
                     sb.Append(' ').Append(g.Label).Append('(').Append(g.Items.Count).Append(s.IsFolded(g) ? ",folded" : "").Append(')');
                 sb.Append("\n  ticked ").Append(s.TickedCount).Append(", query '").Append(s.Query).Append("' -> ")
                   .Append(s.MatchCount).Append(" matches, ").Append(s.Rows.Count).Append(" rows, pool ")
-                  .Append(w.PoolSize).Append(", first bound ").Append(w.BoundFirst);
+                  .Append(w.PoolSize).Append(", window ").Append(w.PlaceText()).Append(", search ").Append(w.SearchFocused ? "has" : "without").Append(" the keyboard, Enter ticks ").Append(s.FirstMatch != null ? s.FirstMatch.Id : "nothing");
                 w.VisibleRange(out int first, out int last);
                 sb.Append("\n  on screen ").Append(first).Append("-").Append(last).Append(':');
                 for (int i = first; i <= last && i < s.Rows.Count && i - first < 18; i++)
@@ -471,9 +520,10 @@ namespace Filterwise.Debugging
                     PickerRow r = s.Rows[i];
                     sb.Append("\n    ").Append(i).Append(' ');
                     if (r.Kind == RowKind.Header)
-                        sb.Append(s.IsFolded(r.Group) ? "[+] " : "[-] ").Append(r.Group.Label).Append(' ').Append(r.Ticked).Append('/').Append(r.Shown);
+                        sb.Append(s.IsFolded(r.Group) ? "[+] " : "[-] ").Append(r.Group.Label).Append(' ').Append(r.Ticked).Append('/').Append(r.Shown.Count);
                     else
-                        sb.Append(s.IsTicked(r.Entry) ? "[x] " : "[ ] ").Append(r.Entry.Name).Append(" (").Append(r.Entry.Id).Append(')');
+                        for (int k = r.First; k < r.First + r.Count; k++)
+                            sb.Append(s.IsTicked(r.Shown[k]) ? "[x]" : "").Append(r.Shown[k].Id).Append(' ');
                 }
             }
             return sb.ToString();
@@ -481,7 +531,7 @@ namespace Filterwise.Debugging
 
         private static string HookState()
         {
-            string[] targets = { "OpenSearch", "UpdateSearch", "CloseSearch", "Update", "AddClicked" };
+            string[] targets = { "OpenSearch", "UpdateSearch", "CloseSearch", "Update", "RefreshDisplay", "AddClicked" };
             var parts = new List<string>();
             foreach (string name in targets)
             {
@@ -521,42 +571,48 @@ namespace Filterwise.Debugging
                     if (s.SetQuery(arg)) w.RowsChanged(true);
                     Say("fwui: search '" + arg + "' -> " + s.MatchCount + " matches, " + s.Rows.Count + " rows.");
                     break;
+                case "enter":
+                    w.Search.onSubmit.Invoke(w.SearchText);
+                    Say("fwui: Enter; " + s.TickedCount + " ticked. " + PickerController.LastWrite);
+                    break;
                 case "tick":
+                {
                     if (!s.Catalogue.ById.TryGetValue(arg, out CatalogueEntry entry)) { Complain("fwui: '" + arg + "' is not in the picker's list."); return; }
-                    s.Toggle(entry);
-                    w.RowsChanged(false);
-                    Say("fwui: " + entry.Id + " is now " + (s.IsTicked(entry) ? "ticked" : "unticked") + "; " + s.TickedCount + " selected.");
+                    int at = s.Rows.FindIndex(r => r.Kind == RowKind.Tiles && r.Shown.IndexOf(entry, r.First, r.Count) >= 0);
+                    if (at < 0) { Complain("fwui: '" + arg + "' is folded away or does not match the search."); return; }
+                    if (w.TileOf(entry) == null) w.ScrollToRow(at);
+                    var tile = w.TileOf(entry);
+                    if (tile == null) { Complain("fwui: no tile shows '" + arg + "' although row " + at + " is on screen."); return; }
+                    tile.onClick.Invoke();
+                    Say("fwui: " + entry.Id + " is now " + (s.IsTicked(entry) ? "ticked" : "unticked") + "; " + s.TickedCount + " ticked. " + PickerController.LastWrite);
                     break;
+                }
+                case "all":
                 case "fold":
-                    CatalogueGroup group = null;
-                    foreach (CatalogueGroup g in s.Catalogue.Groups)
-                        if (string.Equals(g.Label, arg, StringComparison.OrdinalIgnoreCase) || string.Equals(g.Key, arg, StringComparison.OrdinalIgnoreCase)) { group = g; break; }
-                    if (group == null) { Complain("fwui: no heading '" + arg + "'."); return; }
-                    s.ToggleFold(group);
-                    w.RowsChanged(false);
-                    Say("fwui: heading '" + group.Label + "' is now " + (s.IsFolded(group) ? "folded" : "open") + "; " + s.Rows.Count + " rows.");
+                {
+                    int at = s.Rows.FindIndex(r => r.Kind == RowKind.Header && (string.Equals(r.Group.Label, arg, StringComparison.OrdinalIgnoreCase) || string.Equals(r.Group.Key, arg, StringComparison.OrdinalIgnoreCase)));
+                    if (at < 0) { Complain("fwui: no heading '" + arg + "' in the list."); return; }
+                    CatalogueGroup group = s.Rows[at].Group;
+                    if (w.HeaderButton(group.Key, sub == "all") == null) w.ScrollToRow(at);
+                    var button = w.HeaderButton(group.Key, sub == "all");
+                    if (button == null) { Complain("fwui: heading '" + arg + "' has no button on screen."); return; }
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    button.onClick.Invoke();
+                    Say("fwui: " + sub + " '" + group.Label + "', now " + (s.IsFolded(group) ? "folded" : "open") + "; " + s.TickedCount + " ticked, " + s.Rows.Count + " rows, " + sw.Elapsed.TotalMilliseconds.ToString("0.0") + " ms. " + PickerController.LastWrite);
                     break;
-                case "row":
-                    if (!int.TryParse(arg, out int row) || row < 0 || row >= s.Rows.Count) { Complain("fwui: row must be 0.." + (s.Rows.Count - 1) + "."); return; }
-                    PickerController.ActivateRow(row);
-                    Say("fwui: row " + row + " clicked; " + s.TickedCount + " selected, " + s.Rows.Count + " rows.");
-                    break;
+                }
                 case "scroll":
                     if (!int.TryParse(arg, out int to)) { Complain("fwui: scroll needs a row number."); return; }
                     w.ScrollToRow(to);
                     w.VisibleRange(out int first, out int last);
                     Say("fwui: rows " + first + "-" + last + " on screen.");
                     break;
-                case "apply":
-                    PickerController.Close(true, "fwui apply");
-                    Say("fwui: applied. " + PickerController.LastApply);
-                    break;
-                case "cancel":
-                    PickerController.Close(false, "fwui cancel");
-                    Say("fwui: cancelled. " + PickerController.LastApply);
+                case "close":
+                    PickerController.Close("fwui close");
+                    Say("fwui: closed.");
                     break;
                 default:
-                    Complain("fwui: use search <text> | tick <itemId> | fold <heading> | row <n> | scroll <n> | apply | cancel.");
+                    Complain("fwui: use search <text> | enter | tick <itemId> | all <heading> | fold <heading> | scroll <n> | close.");
                     break;
             }
         }

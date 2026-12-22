@@ -4,29 +4,42 @@ using Filterwise.Catalogue;
 
 namespace Filterwise.Picker
 {
-    internal enum RowKind { Header, Item }
+    internal enum RowKind { Header, Tiles }
 
-    /// <summary>One line of the flattened list: a heading or an item under it.</summary>
+    /// <summary>One line of the list: a heading, or up to <see cref="PickerSession.Columns"/> items beside each other.</summary>
     internal struct PickerRow
     {
         public RowKind Kind;
         public CatalogueGroup Group;
-        public CatalogueEntry Entry;
-        /// <summary>Header only: items of this heading that match the search, and how many of them are ticked.</summary>
-        public int Shown;
+        /// <summary>The group's items that match the search. A tile row shows <see cref="Count"/> of them from <see cref="First"/>.</summary>
+        public List<CatalogueEntry> Shown;
+        public int First;
+        public int Count;
+        /// <summary>Header only: how many of <see cref="Shown"/> are ticked.</summary>
         public int Ticked;
+        /// <summary>Distance of the row's top from the top of the list.</summary>
+        public float Top;
     }
 
     /// <summary>
-    /// What the player has ticked, searched and folded in one open of the picker. No Unity objects: the window binds
-    /// its pooled rows to <see cref="Rows"/>, and Apply asks <see cref="BuildResult"/> for the complete set.
+    /// What one open of the picker shows and has ticked. No Unity objects: the window binds its pooled rows to
+    /// <see cref="Rows"/>, and every change is written with <see cref="BuildResult"/>.
     /// </summary>
     internal sealed class PickerSession
     {
+        public const int Columns = 8;
+        public const float HeaderH = 26f;
+        public const float TileRowH = 40f;
+        // Shorter queries would match a heading by accident and bring in all of its items.
+        private const int HeadingQueryMin = 3;
+
         public readonly FilterCatalogue Catalogue;
         public readonly List<PickerRow> Rows = new();
+        public float Height { get; private set; }
         public string Query { get; private set; } = "";
         public int MatchCount { get; private set; }
+        /// <summary>The item Enter ticks: the first match of the search, null while browsing or without a match.</summary>
+        public CatalogueEntry FirstMatch { get; private set; }
 
         private readonly HashSet<string> _ticked = new(StringComparer.OrdinalIgnoreCase);
         // Folding while browsing, and a separate set while a search runs: a search opens every heading with a match,
@@ -37,8 +50,8 @@ namespace Filterwise.Picker
         public PickerSession(FilterCatalogue catalogue, IList<string> currentIds)
         {
             Catalogue = catalogue;
-            for (int i = 0; i < currentIds.Count; i++)
-                if (!string.IsNullOrEmpty(currentIds[i])) _ticked.Add(currentIds[i]);
+            foreach (string id in currentIds)
+                if (!string.IsNullOrEmpty(id)) _ticked.Add(id);
             foreach (CatalogueGroup g in catalogue.Groups)
                 if (g.FoldedByDefault) _folded.Add(g.Key);
             Rebuild();
@@ -87,55 +100,81 @@ namespace Filterwise.Picker
             Rebuild();
         }
 
-        public void SetTicked(CatalogueEntry e, bool on)
+        /// <summary>Ticks every shown item of a heading, or unticks them when all are ticked already. During a search
+        /// that is the matches only. Returns true when they are ticked now.</summary>
+        public bool ToggleAll(PickerRow header)
         {
-            if (e == null) return;
-            if (on) _ticked.Add(e.Id); else _ticked.Remove(e.Id);
+            bool on = header.Ticked < header.Shown.Count;
+            foreach (CatalogueEntry e in header.Shown)
+                if (on) _ticked.Add(e.Id); else _ticked.Remove(e.Id);
             Rebuild();
+            return on;
+        }
+
+        /// <summary>Takes over the filter's list when something else changed it: the window's own remove buttons, a
+        /// paste, another player. True when the ticks differ from before.</summary>
+        public bool Adopt(IList<string> ids)
+        {
+            var now = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string id in ids) if (!string.IsNullOrEmpty(id)) now.Add(id);
+            if (now.SetEquals(_ticked)) return false;
+            _ticked.Clear();
+            foreach (string id in now) _ticked.Add(id);
+            Rebuild();
+            return true;
         }
 
         /// <summary>
-        /// Flattens headings and items. Browsing shows every heading with its items unless folded. Searching keeps the
-        /// items whose name or ID contains the query, or every item of a heading whose label does; prefix matches come
-        /// first, the rest stay in name order.
+        /// Lays headings and tiles out as rows. Browsing shows every heading, with its items unless folded. Searching
+        /// keeps the items whose name or ID contains the query, or every item of a heading whose label starts with it; prefix
+        /// matches come first, the rest stay in name order.
         /// </summary>
-        public void Rebuild()
+        private void Rebuild()
         {
             Rows.Clear();
             MatchCount = 0;
+            FirstMatch = null;
+            float y = 0f;
             string q = Query.Trim().ToLowerInvariant();
             bool searching = q.Length > 0;
-            var prefix = new List<CatalogueEntry>();
-            var rest = new List<CatalogueEntry>();
+            CatalogueEntry firstPrefix = null, firstAny = null;
 
             foreach (CatalogueGroup g in Catalogue.Groups)
             {
-                List<CatalogueEntry> shown;
-                if (!searching) shown = g.Items;
-                else
+                List<CatalogueEntry> shown = g.Items;
+                if (searching)
                 {
-                    prefix.Clear(); rest.Clear();
-                    bool headingHit = g.LabelLower.Contains(q);
+                    var prefix = new List<CatalogueEntry>();
+                    var rest = new List<CatalogueEntry>();
+                    bool headingHit = q.Length >= HeadingQueryMin && g.LabelLower.StartsWith(q, StringComparison.Ordinal);
                     foreach (CatalogueEntry e in g.Items)
                     {
                         if (e.NameLower.StartsWith(q, StringComparison.Ordinal) || e.IdLower.StartsWith(q, StringComparison.Ordinal)) prefix.Add(e);
                         else if (headingHit || e.NameLower.Contains(q) || e.IdLower.Contains(q)) rest.Add(e);
                     }
-                    shown = new List<CatalogueEntry>(prefix.Count + rest.Count);
-                    shown.AddRange(prefix);
-                    shown.AddRange(rest);
+                    if (firstPrefix == null && prefix.Count > 0) firstPrefix = prefix[0];
+                    if (firstAny == null && rest.Count > 0) firstAny = rest[0];
+                    prefix.AddRange(rest);
+                    shown = prefix;
                 }
                 if (shown.Count == 0) continue;
 
                 int ticked = 0;
                 foreach (CatalogueEntry e in shown) if (_ticked.Contains(e.Id)) ticked++;
 
-                Rows.Add(new PickerRow { Kind = RowKind.Header, Group = g, Shown = shown.Count, Ticked = ticked });
+                Rows.Add(new PickerRow { Kind = RowKind.Header, Group = g, Shown = shown, Ticked = ticked, Top = y });
+                y += HeaderH;
                 MatchCount += shown.Count;
                 if (IsFolded(g)) continue;
-                foreach (CatalogueEntry e in shown)
-                    Rows.Add(new PickerRow { Kind = RowKind.Item, Group = g, Entry = e });
+                for (int i = 0; i < shown.Count; i += Columns)
+                {
+                    Rows.Add(new PickerRow { Kind = RowKind.Tiles, Group = g, Shown = shown, First = i, Count = Math.Min(Columns, shown.Count - i), Top = y });
+                    y += TileRowH;
+                }
             }
+
+            FirstMatch = firstPrefix ?? firstAny;
+            Height = y;
         }
 
         /// <summary>

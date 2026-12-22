@@ -1,0 +1,139 @@
+"""Checks the item picker and the Products mod chip in a running Debug build, one PASS or FAIL per check.
+
+    python tests/check-picker.py --slot <slot> [--shots]
+
+The game must be in a loaded save. It changes the filter of the nearest storage slot, so use a throwaway save.
+Buttons are pressed through their own click listeners. Mouse feel, Escape and hover names need a hand on the mouse.
+--shots takes a screenshot at each state worth looking at and prints its path.
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+S1 = os.path.join(HERE, "..", "..", "Workspace", "tools", "bridge", "s1.py")
+args = None
+failed = 0
+
+
+def s1(*parts):
+    r = subprocess.run([sys.executable, S1, "--slot", args.slot, *parts], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    if r.returncode:
+        print("      s1 %s exit %d: %s" % (parts[0], r.returncode, (r.stdout + r.stderr).strip()[-400:]))
+    return r.stdout
+
+
+def run(command):
+    return s1("run", command)
+
+
+def state():
+    return run("fwstate")
+
+
+def check(name, ok, detail):
+    global failed
+    failed += 0 if ok else 1
+    print("%s  %s%s" % ("PASS" if ok else "FAIL", name, "" if ok else "\n" + detail.strip()[-1500:]))
+
+
+def shot(label):
+    if args.shots:
+        print("      shot %s: %s" % (label, s1("shot").strip().splitlines()[-1]))
+
+
+def slot_items(text):
+    m = re.search(r"slot filter (\w+) with (\d+) items", text)
+    return (m.group(1), int(m.group(2))) if m else (None, -1)
+
+
+def ticked(text):
+    m = re.search(r"ticked (\d+), query", text)
+    return int(m.group(1)) if m else -1
+
+
+def main():
+    global args
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--slot", required=True)
+    ap.add_argument("--shots", action="store_true")
+    args = ap.parse_args()
+
+    run("fwdemo")
+    run("fwpick")
+    time.sleep(1)
+    t = state()
+    check("picker opens in the game's window", "picker open" in t and "its search open" in t, t)
+    if failed:
+        sys.exit("FAIL: the picker did not open, the other checks need it")
+    check("all hooks are in place", "MISSING" not in t and "hooks:" in t, t)
+    check("search field has the keyboard", "search has the keyboard" in t, t)
+    check("mod heading first, Other last and folded",
+          re.search(r"headings: Demo heading\(2\).* \S+\(2,folded\)$", t, re.M) is not None, t)
+    shot("open")
+
+    # A slot that still holds the ticks of an earlier run would turn the clicks around.
+    for item in ("ogkush", "sourdiesel"):
+        if "[x]%s " % item in t:
+            run("fwui tick " + item)
+    t = state()
+    before = slot_items(t)[1]
+    t = run("fwui tick ogkush") + state()
+    check("one click writes to the slot at once", slot_items(t)[1] == before + 1, t)
+    t = run("fwui tick sourdiesel") + state()
+    check("second click without Shift, picker stays open", slot_items(t)[1] == before + 2 and "picker open" in t, t)
+
+    run("fwui search og k")
+    t = state()
+    check("search finds OG Kush as first match", "Enter ticks ogkush" in t, t)
+    shot("search")
+    t = run("fwui enter") + state()
+    check("Enter toggles the first match", slot_items(t)[1] == before + 1, t)
+    run("fwui enter")
+    run("fwui search zzzz")
+    t = state()
+    check("no match gives an empty list", "-> 0 matches" in t, t)
+    run("fwui search")
+
+    t = run("fwui all Packaging")
+    s = state()
+    m = re.search(r"Packaging (\d+)/(\d+)", s)
+    check("All ticks the whole group", bool(m) and m.group(1) == m.group(2) and slot_items(s)[1] == ticked(s), t + s)
+    shot("group")
+    t = run("fwui all Packaging") + state()
+    check("All again unticks the group", slot_items(t)[1] == before + 2, t)
+    t = run("fwui fold filterwise:other") + state()
+    check("Other unfolds", "now open" in t and ",folded)" not in t, t)
+    run("fwui scroll 999")
+    shot("other")
+
+    run("fwui close")
+    t = state()
+    kind, count = slot_items(t)
+    check("close keeps what was ticked", "picker closed" in t and "its search closed" in t and count == before + 2, t)
+    run("fwpick")
+    time.sleep(1)
+    t = state()
+    check("reopening shows the same ticks", ticked(t) == before + 2, t)
+    run("fwui close")
+
+    run("fwpick pad")
+    time.sleep(1)
+    t = state()
+    check("gamepad route opens the game's own list", "Last route: vanilla" in t and "its search open" in t, t)
+    shot("vanilla")
+
+    log = s1("log", "-n", "4000")
+    bad = [l for l in log.splitlines() if "Filterwise" in l and re.search(r"\[(error|warning)\]|ERROR|WARNING", l, re.I)]
+    check("no Filterwise warning or error in the log", not bad, "\n".join(bad))
+
+    print("%s: %d failed" % ("PASS" if not failed else "FAIL", failed))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

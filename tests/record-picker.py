@@ -1,0 +1,68 @@
+"""Records the picker as a captioned GIF from real screenshots of a running Debug build.
+
+    python tests/record-picker.py --slot <slot> --out <file.gif>
+
+Every step presses the picker's own buttons (fwui), then one screenshot is taken and cropped to the filter window.
+Changes the filter of the nearest storage slot: use a throwaway save. Needs Pillow.
+"""
+import argparse
+import os
+import subprocess
+import sys
+import time
+
+from PIL import Image, ImageDraw, ImageFont
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+S1 = os.path.join(HERE, "..", "..", "Workspace", "tools", "bridge", "s1.py")
+
+STEPS = [
+    (["fwpick"], "Klick auf + Add", 1600),
+    (["fwui tick ogkush"], "Klick auf ein Item: gilt sofort", 1300),
+    (["fwui tick sourdiesel"], "Noch ein Klick, ohne Shift", 1300),
+    (["fwui search c"], "Tippen sucht sofort", 500),
+    (["fwui search coc"], "Tippen sucht sofort", 900),
+    (["fwui enter"], "Enter hakt den ersten Treffer ab", 1500),
+    (["fwui search", "fwui all Packaging"], "\"Alle\" nimmt die ganze Gruppe", 1700),
+    (["fwui all Packaging"], "Noch ein Klick nimmt sie wieder raus", 1300),
+    (["fwui close"], "Esc oder Klick daneben: fertig", 1800),
+]
+
+
+def s1(slot, *parts):
+    r = subprocess.run([sys.executable, S1, "--slot", slot, *parts], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode:
+        sys.exit("FAIL: s1 %s: %s" % (" ".join(parts), (r.stdout + r.stderr)[-600:]))
+    return r.stdout
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--slot", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--crop", default="780,470,1420,975", help="left,top,right,bottom in a 1920x1080 screenshot")
+    a = ap.parse_args()
+    box = tuple(int(v) for v in a.crop.split(","))
+    font = ImageFont.truetype("segoeuib.ttf", 22)
+    frames, times = [], []
+    s1(a.slot, "run", "fwdemo")
+    for commands, caption, ms in STEPS:
+        for c in commands:
+            s1(a.slot, "run", c)
+        time.sleep(0.6)
+        shot = Image.open(s1(a.slot, "shot").strip().splitlines()[-1]).convert("RGB").crop(box)
+        frame = Image.new("RGB", (shot.width, shot.height + 44), (24, 24, 24))
+        frame.paste(shot, (0, 44))
+        ImageDraw.Draw(frame).text((14, 8), caption, font=font, fill=(255, 255, 255))
+        frames.append(frame)
+        times.append(ms)
+    frames[0].save(a.out, save_all=True, append_images=frames[1:], duration=times, loop=0)
+    sheet = Image.new("RGB", (frames[0].width * 3, frames[0].height * 3))
+    for i, f in enumerate(frames):
+        sheet.paste(f, (i % 3 * f.width, i // 3 * f.height))
+    sheet.save(os.path.splitext(a.out)[0] + "-schritte.png")
+    print("PASS: %d frames, %s" % (len(frames), a.out))
+
+
+if __name__ == "__main__":
+    main()

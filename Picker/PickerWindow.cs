@@ -1,236 +1,303 @@
 using System;
 using System.Collections.Generic;
+using DooDesch.Localization;
 using DooDesch.UI;
 using Filterwise.Catalogue;
-using Il2CppScheduleOne.Tools;
-using UnityEngine.EventSystems;
+using Il2CppScheduleOne.UI.Items;
+using Il2CppScheduleOne.UI.Tooltips;
+using Il2CppTMPro;
 using UnityEngine.Events;
 using UnityEngine.UI;
 
 namespace Filterwise.Picker
 {
     /// <summary>
-    /// The picker's uGUI: a modal card on its own overlay canvas with a search field, a virtualized list and
-    /// Cancel / Apply.
+    /// The picker's uGUI, built into the game's own search window beside "Configure Filter": the window, its search
+    /// field, font and scrollbar are the game's, only larger; the game's icon grid is swapped for one with headings.
     ///
-    /// The list never holds one GameObject per item. A pool sized to the viewport (about 17 rows) is rebound to
-    /// <see cref="PickerSession.Rows"/> whenever the scroll position or the rows change, so 140 items and 900 cost
-    /// the same. Sprites are read only for rows on screen.
+    /// The list never holds one GameObject per item. Headings and tile rows come from two pools sized to what fits on
+    /// screen and are rebound to <see cref="PickerSession.Rows"/> when the scroll position or the rows change, so 140
+    /// items and 900 cost the same.
     ///
-    /// Its own ScreenSpaceOverlay canvas rather than a child of the filter window: the card does not inherit the
-    /// window's position or scale, and the full-screen scrim keeps every click off the window underneath.
+    /// Built once per filter window and kept. <see cref="Close"/> puts the game's window back to its own size and
+    /// grid, because the gamepad and the fallback use it as the game made it.
     /// </summary>
     internal sealed class PickerWindow
     {
-        public const float RowH = 32f;
-        private const float CardW = 600f;
-        private const float CardH = 640f;
-        private const float Pad = 16f;
-        private const float TopH = 96f;     // title + search
-        private const float FootH = 60f;
+        private const float Width = 332f;
+        private const float Height = 440f;
+        private const float LeftPad = 4f;
+        private const float TileW = 40f;
+        private const float IconSize = 32f;
 
-        private readonly PickerSession _session;
-        private readonly Action<int> _onRowClicked;
+        private static readonly Color Ink = new Color32(0x29, 0x29, 0x29, 0xFF);
+        private static readonly Color Muted = new Color32(0x6E, 0x6E, 0x6E, 0xFF);
+        private static readonly Color Hover = new Color32(0xC8, 0xC8, 0xC8, 0xFF);
+        private static readonly Color Pressed = new Color32(0xB4, 0xB4, 0xB4, 0xFF);
+        private static readonly Color Green = new Color32(0x2B, 0x9A, 0x47, 0xFF);
+        private static readonly Color GreenFill = new Color32(0xC3, 0xE6, 0xC6, 0xFF);
+        // The colour of the game's own selection frame.
+        private static readonly Color Blue = new Color32(0x00, 0xB6, 0xFF, 0xFF);
 
-        private GameObject _root;
+        private readonly FilterConfigPanel _panel;
+        private readonly Action<CatalogueEntry> _onItem;
+        private readonly Action<int> _onFold;
+        private readonly Action<int> _onAll;
+
+        private RectTransform _box;
+        private TMP_InputField _search;
+        private GameObject _gameList;
+        private GameObject _list;
         private RectTransform _viewport;
         private RectTransform _content;
         private ScrollRect _scroll;
-        private InputField _search;
-        private Text _footer;
-        private Text _empty;
-        private readonly List<RowView> _pool = new();
-        private readonly List<int> _bound = new();
-        private int _boundFirst = -1;
-        private bool _dirty = true;
-        private string _lastQuery = "";
+        private TextMeshProUGUI _empty;
+        private TMP_FontAsset _bold, _semi;
+        private Vector2 _tooltipOffset;
 
-        public int PoolSize => _pool.Count;
-        public int BoundFirst => _boundFirst;
-        public bool IsGone => _root == null;
-        public GameObject Root => _root;
+        private readonly List<HeaderView> _headers = new();
+        private readonly List<TileRowView> _tileRows = new();
 
-        private sealed class RowView
+        private PickerSession _session;
+        private bool _dirty;
+        private int _boundFirst = -1, _boundLast = -1;
+
+        // The game's own size and field behaviour, put back on close.
+        private Vector2 _gameSize, _gamePos;
+        private bool _gameSelectAll;
+        private bool _resized;
+
+        private int _caretToEndIn;
+        private int _showAddIn;
+
+        private sealed class HeaderView
         {
             public GameObject Go;
             public RectTransform Rt;
-            public Image Bg;
+            public RectTransform Chevron;
+            public TextMeshProUGUI Label;
+            public TextMeshProUGUI Count;
+            public Image AllTick;
+            public RectTransform AllLabel;
+            public Button All;
+            public Button Fold;
+            public int Row = -1;
+        }
+
+        private sealed class TileRowView
+        {
+            public GameObject Go;
+            public RectTransform Rt;
+            public readonly Tile[] Tiles = new Tile[PickerSession.Columns];
+        }
+
+        private sealed class Tile
+        {
+            public GameObject Go;
             public Button Btn;
-            public Image CheckFrame;
-            public Image CheckFill;
+            public GameObject On;
+            public GameObject Over;
+            public GameObject First;
             public Image Icon;
-            public Text Name;
-            public Text Id;
-            public Text Chevron;
-            public Text HeadLabel;
-            public Text HeadCount;
-            public int Style = -1;
-            public int BoundIndex = -1;
+            public Tooltip Tip;
+            public CatalogueEntry Entry;
         }
 
-        private PickerWindow(PickerSession session, Action<int> onRowClicked)
+        private PickerWindow(FilterConfigPanel panel, Action<CatalogueEntry> onItem, Action<int> onFold, Action<int> onAll)
         {
-            _session = session;
-            _onRowClicked = onRowClicked;
+            _panel = panel;
+            _onItem = onItem;
+            _onFold = onFold;
+            _onAll = onAll;
         }
 
-        /// <summary>Builds the window hidden. Throws on a failed step; the caller then opens the game's own window.</summary>
-        public static PickerWindow Build(string title, PickerSession session, Action<int> onRowClicked, Action onApply, Action onCancel)
+        public bool IsGone => _list == null || _box == null || _search == null;
+        public int PoolSize => _headers.Count + _tileRows.Count;
+        public bool BelongsTo(FilterConfigPanel panel) => !IsGone && _panel != null && panel != null && _panel.Pointer == panel.Pointer;
+
+        /// <summary>Builds the list hidden. Throws on a failed step; the caller then opens the game's own window.</summary>
+        public static PickerWindow Build(FilterConfigPanel panel, Action<CatalogueEntry> onItem, Action<int> onFold, Action<int> onAll, Action onEnter)
         {
-            var w = new PickerWindow(session, onRowClicked);
-            try { w.BuildUi(title, onApply, onCancel); }
+            var w = new PickerWindow(panel, onItem, onFold, onAll);
+            try { w.BuildUi(onEnter); }
             catch
             {
-                w.Destroy();
+                if (w._list != null) UnityEngine.Object.Destroy(w._list);
                 throw;
             }
             return w;
         }
 
-        private void BuildUi(string title, Action onApply, Action onCancel)
+        private void BuildUi(Action onEnter)
         {
-            _root = new GameObject("Filterwise.Picker");
-            _root.SetActive(false);
-            _root.AddComponent<RectTransform>();
-            var canvas = _root.AddComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 30000;
-            var scaler = _root.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920f, 1080f);
-            scaler.matchWidthOrHeight = 0.5f;
-            _root.AddComponent<GraphicRaycaster>();
+            _box = _panel.SearchContainer ?? throw new InvalidOperationException("the filter window has no search container");
+            _search = _panel.SearchInput ?? throw new InvalidOperationException("the filter window has no search field");
+            if (_panel.CategoryContainer == null) throw new InvalidOperationException("the filter window has no item grid");
+            // Walked by hand: GetComponentInParent<T>(bool) throws a VerificationException in the interop assembly.
+            ScrollRect gameScroll = null;
+            for (Transform up = _panel.CategoryContainer; up != null && gameScroll == null; up = up.parent) gameScroll = up.GetComponent<ScrollRect>();
+            if (gameScroll == null) throw new InvalidOperationException("the filter window's item grid has no scroll view");
+            _gameList = gameScroll.gameObject;
 
-            // Scrim: takes every click outside the card, so the picker is modal.
-            var scrim = NewRect("scrim", _root.transform);
-            HudPrimitives.Stretch(scrim, 0, 0, 0, 0);
-            var scrimImg = scrim.gameObject.AddComponent<Image>();
-            scrimImg.color = new Color(0f, 0f, 0f, 0.45f);
+            var categoryText = _panel.CategoryPrefab != null ? _panel.CategoryPrefab.transform.Find("Text")?.GetComponent<TextMeshProUGUI>() : null;
+            if (categoryText == null) throw new InvalidOperationException("the filter window's category label was not found");
+            _bold = categoryText.font;
+            _semi = _panel.ListLabel != null && _panel.ListLabel.font != null ? _panel.ListLabel.font : _bold;
+            Tooltip gameTip = _panel.SearchItemPrefab != null ? _panel.SearchItemPrefab.GetComponent<Tooltip>() : null;
+            _tooltipOffset = gameTip != null ? gameTip.labelOffset : Vector2.zero;
 
-            var card = NewRect("card", _root.transform);
-            HudPrimitives.Place(card, 0.5f, 0.5f, 0f, 0f, CardW, CardH);
-            var cardImg = card.gameObject.AddComponent<Image>();
-            cardImg.sprite = Theme.RoundedSprite();
-            cardImg.type = Image.Type.Sliced;
-            cardImg.color = Theme.BgElevated;
-            HudPrimitives.Outline(card.gameObject, Theme.HairlineStrong);
+            // A copy of the game's scroll view brings its mask, scrollbar and look; its content is replaced.
+            _list = UnityEngine.Object.Instantiate(_gameList, _gameList.transform.parent);
+            _list.name = "Filterwise.List";
+            _list.SetActive(false);
+            _list.transform.SetSiblingIndex(_gameList.transform.GetSiblingIndex() + 1);
+            _scroll = _list.GetComponent<ScrollRect>();
+            _content = _scroll.content;
+            _viewport = _scroll.viewport;
+            if (_content == null || _viewport == null) throw new InvalidOperationException("the copied scroll view has no content or viewport");
 
-            var titleText = NewText(card, "title", Theme.H3, Theme.TextPrimary, TextAnchor.MiddleLeft, FontStyle.Bold);
-            titleText.text = title;
-            Top(titleText.rectTransform, Pad, 14f, Pad, 24f);
-
-            _search = Components.TextInput(card, "", null, "Search");
-            Top(_search.GetComponent<RectTransform>(), Pad, 50f, Pad, 34f);
-            // Vanilla's own marker for "a text field has the keyboard": GameInput.IsTyping keeps game keys off while
-            // the player types (ScheduleOne.Tools/InputFieldAttachment.cs:12-41 handles a legacy InputField too).
-            _search.gameObject.AddComponent<InputFieldAttachment>();
-
-            // List
-            _viewport = NewRect("viewport", card);
-            HudPrimitives.Stretch(_viewport, Pad, TopH, Pad + 10f, FootH);
-            var vpImg = _viewport.gameObject.AddComponent<Image>();
-            vpImg.sprite = Theme.RoundedSprite();
-            vpImg.type = Image.Type.Sliced;
-            vpImg.color = Theme.SurfaceInput;
-            // RectMask2D, not Mask: a Mask on a near-transparent graphic clips everything under it.
-            _viewport.gameObject.AddComponent<RectMask2D>();
-
-            _content = NewRect("content", _viewport);
+            for (int i = _content.childCount - 1; i >= 0; i--) UnityEngine.Object.DestroyImmediate(_content.GetChild(i).gameObject);
+            // They would resize the content, which is sized from the rows here.
+            foreach (LayoutGroup g in _content.GetComponents<LayoutGroup>()) UnityEngine.Object.DestroyImmediate(g);
+            foreach (ContentSizeFitter f in _content.GetComponents<ContentSizeFitter>()) UnityEngine.Object.DestroyImmediate(f);
             _content.anchorMin = new Vector2(0f, 1f);
             _content.anchorMax = new Vector2(1f, 1f);
             _content.pivot = new Vector2(0.5f, 1f);
             _content.anchoredPosition = Vector2.zero;
-            _content.sizeDelta = new Vector2(0f, 0f);
+            _content.sizeDelta = Vector2.zero;
 
-            _scroll = _viewport.gameObject.AddComponent<ScrollRect>();
-            _scroll.viewport = _viewport;
-            _scroll.content = _content;
-            _scroll.horizontal = false;
-            _scroll.vertical = true;
-            _scroll.inertia = true;
-            _scroll.decelerationRate = 0.12f;
-
-            var bar = NewRect("scrollbar", card);
-            bar.anchorMin = new Vector2(1f, 0f);
-            bar.anchorMax = new Vector2(1f, 1f);
-            bar.pivot = new Vector2(1f, 0.5f);
-            bar.offsetMin = new Vector2(-Pad - 6f, FootH);
-            bar.offsetMax = new Vector2(-Pad, -TopH);
-            var barImg = bar.gameObject.AddComponent<Image>();
-            barImg.sprite = Theme.RoundedSprite();
-            barImg.type = Image.Type.Sliced;
-            barImg.color = Theme.Hairline;
-            var handle = NewRect("handle", bar);
-            HudPrimitives.Stretch(handle, 0, 0, 0, 0);
-            var handleImg = handle.gameObject.AddComponent<Image>();
-            handleImg.sprite = Theme.RoundedSprite();
-            handleImg.type = Image.Type.Sliced;
-            handleImg.color = Theme.Lighten(Theme.Button, 0.08f);
-            var scrollbar = bar.gameObject.AddComponent<Scrollbar>();
-            scrollbar.handleRect = handle;
-            scrollbar.targetGraphic = handleImg;
-            scrollbar.direction = Scrollbar.Direction.BottomToTop;
-            _scroll.verticalScrollbar = scrollbar;
-            _scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
-            SmoothScroll.Attach(_scroll);
-
-            _empty = NewText(_viewport, "empty", Theme.Body, Theme.TextMuted, TextAnchor.MiddleCenter);
-            _empty.text = "No items found.";
-            HudPrimitives.Stretch(_empty.rectTransform, 0, 0, 0, 0);
+            _empty = NewText(_viewport, "empty", _semi, 12f, Muted, TextAlignmentOptions.Center);
+            HudPrimitives.Stretch(_empty.rectTransform, 8f, 0f, 8f, 0f);
             _empty.gameObject.SetActive(false);
 
-            // Row pool: what the viewport shows, plus two for partly visible rows at either edge.
-            int poolSize = Mathf.CeilToInt((CardH - TopH - FootH) / RowH) + 2;
-            for (int i = 0; i < poolSize; i++) _pool.Add(NewRow(i));
-            for (int i = 0; i < poolSize; i++) _bound.Add(-1);
-
-            // Footer
-            _footer = NewText(card, "selected", Theme.Body, Theme.TextMuted, TextAnchor.MiddleLeft);
-            Bottom(_footer.rectTransform, Pad, 14f, 260f, 32f);
-
-            var apply = NewButton(card, "apply", "Apply", Theme.Accent, Theme.TextPrimary);
-            Corner(apply, -Pad, 14f, 104f, 32f);
-            apply.onClick.AddListener((UnityAction)(() => onApply()));
-            var cancel = NewButton(card, "cancel", "Cancel", Theme.Button, Theme.TextPrimary);
-            Corner(cancel, -Pad - 104f - 8f, 14f, 104f, 32f);
-            cancel.onClick.AddListener((UnityAction)(() => onCancel()));
+            _search.onSubmit.AddListener((UnityAction<string>)new Action<string>(_ => onEnter()));
         }
 
-        /// <summary>Shows the window and gives the search field the keyboard.</summary>
-        public void Show()
+        // ---- open and close ------------------------------------------------------------------------------------
+
+        /// <summary>Takes over the game's search window, which must be active already.</summary>
+        public void Open(PickerSession session)
         {
-            _root.SetActive(true);
+            _session = session;
+            _gameSize = _box.sizeDelta;
+            _gamePos = _box.anchoredPosition;
+            _gameSelectAll = _search.onFocusSelectAll;
+            _resized = true;
+
+            Place();
+            _gameList.SetActive(false);
+            _list.SetActive(true);
+            _empty.text = L10n.T("No items found");
+            SmoothScroll.Attach(_scroll);
             RowsChanged(true);
-            try
-            {
-                EventSystem es = EventSystem.current;
-                if (es != null) es.SetSelectedGameObject(_search.gameObject);
-                _search.ActivateInputField();
-            }
-            catch (Exception e) { Core.Log.Warning("The picker's search field could not take the keyboard; click it to type: " + e.Message); }
+            Focus(false);
+            ShowNewestSoon();
         }
 
-        public void Destroy()
+        public void Close()
         {
+            _session = null;
+            _caretToEndIn = 0;
+            _showAddIn = 0;
             SmoothScroll.Clear();
-            if (_root != null) UnityEngine.Object.Destroy(_root);
-            _root = null;
-            _pool.Clear();
-            _bound.Clear();
+            foreach (TileRowView r in _tileRows) foreach (Tile t in r.Tiles) t.Entry = null;
+            if (_list != null) _list.SetActive(false);
+            if (_gameList != null) _gameList.SetActive(true);
+            if (!_resized) return;
+            _resized = false;
+            if (_box != null)
+            {
+                _box.sizeDelta = _gameSize;
+                _box.anchoredPosition = _gamePos;
+            }
+            if (_search != null) _search.onFocusSelectAll = _gameSelectAll;
         }
 
-        /// <summary>Text the search field holds; setting it runs the search like typing does.</summary>
+        /// <summary>
+        /// Beside the filter window with the top edges level. On the left when the right side has no room, and moved
+        /// up or down as far as the screen needs.
+        /// </summary>
+        private void Place()
+        {
+            const float margin = 12f;
+            Canvas canvas = _panel.GetComponentInParent<Canvas>();
+            float scale = canvas != null && canvas.scaleFactor > 0f ? canvas.scaleFactor : 1f;
+            Rect panel = _panel.Rect.rect;
+            float height = Mathf.Min(Height, Screen.height / scale - 2f * margin);
+            _box.sizeDelta = new Vector2(Width, height);
+
+            // Anchored to the middle of the filter window's right edge, pivot in the centre.
+            float top = panel.height * 0.5f;
+            Vector2 pos = new Vector2(Width * 0.5f, top - height * 0.5f);
+            _box.anchoredPosition = pos;
+
+            var corners = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
+            _box.GetWorldCorners(corners);
+            float right = corners[2].x, upper = corners[2].y, lower = corners[0].y;
+            if (right > Screen.width - margin * scale) pos.x = -panel.width - Width * 0.5f;
+            if (lower < margin * scale) pos.y += (margin * scale - lower) / scale;
+            else if (upper > Screen.height - margin * scale) pos.y -= (upper - Screen.height + margin * scale) / scale;
+            _box.anchoredPosition = pos;
+        }
+
+        // ---- search field --------------------------------------------------------------------------------------
+
         public string SearchText
         {
             get => _search != null ? _search.text : "";
             set { if (_search != null) _search.text = value ?? ""; }
         }
 
+        public bool SearchFocused => _search != null && _search.isFocused;
+
+        /// <summary>Gives the search field the keyboard: with its text selected, so typing starts a new search, or with
+        /// the caret at the end, so typing continues the one that is there.</summary>
+        public void Focus(bool selectAll)
+        {
+            if (_search == null) return;
+            _search.onFocusSelectAll = selectAll;
+            _search.ActivateInputField();
+            // The field takes the focus in its next LateUpdate and places the caret itself.
+            _caretToEndIn = selectAll ? 0 : 2;
+        }
+
+        public bool Contains(Vector2 screenPoint) =>
+            _box != null && RectTransformUtility.RectangleContainsScreenPoint(_box, screenPoint, null);
+
+        /// <summary>
+        /// The filter window rebuilds its own list on every change and keeps the old scroll offset, which pushes the
+        /// entries out of view. It is scrolled just far enough to show the newest entry and Add, once the old entries
+        /// are destroyed and the layout has run.
+        /// </summary>
+        public void ShowNewestSoon() => _showAddIn = 3;
+
+        private void ShowNewestInFilter()
+        {
+            ScrollRect list = _panel.ListScrollRect;
+            Transform add = _panel.ListContainer != null ? _panel.ListContainer.Find("Add") : null;
+            RectTransform last = add != null ? add.GetComponent<RectTransform>() : null;
+            if (list == null || list.content == null || list.viewport == null || last == null)
+            {
+                Core.LogDebug("The filter window's list has no Add row to scroll to; left as it is.");
+                return;
+            }
+            float bottom = last.rect.height * last.pivot.y - last.anchoredPosition.y + 5f;
+            float y = Mathf.Max(0f, bottom - list.viewport.rect.height);
+            list.velocity = Vector2.zero;
+            list.verticalNormalizedPosition = 1f;
+            Vector2 top = list.content.anchoredPosition;
+            list.content.anchoredPosition = new Vector2(top.x, top.y + y);
+        }
+
+        // ---- list ----------------------------------------------------------------------------------------------
+
         /// <summary>The rows changed (search, fold, tick): resize the content and rebind.</summary>
         public void RowsChanged(bool scrollToTop)
         {
-            _content.sizeDelta = new Vector2(0f, _session.Rows.Count * RowH);
-            if (scrollToTop) _content.anchoredPosition = Vector2.zero;
+            _content.sizeDelta = new Vector2(0f, _session.Height);
+            float max = Mathf.Max(0f, _session.Height - _viewport.rect.height);
+            float y = scrollToTop ? 0f : Mathf.Clamp(_content.anchoredPosition.y, 0f, max);
+            _content.anchoredPosition = new Vector2(0f, y);
             _empty.gameObject.SetActive(_session.Rows.Count == 0);
             _dirty = true;
             Bind();
@@ -238,276 +305,307 @@ namespace Filterwise.Picker
 
         public void ScrollToRow(int index)
         {
-            float max = Mathf.Max(0f, _session.Rows.Count * RowH - _viewport.rect.height);
-            _content.anchoredPosition = new Vector2(0f, Mathf.Clamp(index * RowH, 0f, max));
-            _dirty = true;
+            if (_session.Rows.Count == 0) return;
+            float max = Mathf.Max(0f, _session.Height - _viewport.rect.height);
+            float top = _session.Rows[Mathf.Clamp(index, 0, _session.Rows.Count - 1)].Top;
+            _content.anchoredPosition = new Vector2(0f, Mathf.Clamp(top, 0f, max));
             Bind();
         }
 
-        /// <summary>Row index a pooled row is bound to, or -1.</summary>
-        public int BoundIndexOf(int poolIndex) => poolIndex >= 0 && poolIndex < _bound.Count ? _bound[poolIndex] : -1;
-
-        /// <summary>Indices of the rows on screen right now.</summary>
+        /// <summary>Indices of the rows on screen right now; last is below first when there are none.</summary>
         public void VisibleRange(out int first, out int last)
         {
-            first = Mathf.Max(0, (int)(_content.anchoredPosition.y / RowH));
-            last = Mathf.Min(_session.Rows.Count - 1, (int)((_content.anchoredPosition.y + _viewport.rect.height) / RowH));
+            float top = _content.anchoredPosition.y;
+            float bottom = top + _viewport.rect.height;
+            List<PickerRow> rows = _session.Rows;
+            first = 0;
+            while (first < rows.Count - 1 && rows[first + 1].Top <= top) first++;
+            last = first;
+            while (last < rows.Count - 1 && rows[last + 1].Top < bottom) last++;
+            if (rows.Count == 0) last = -1;
         }
 
         /// <summary>Per frame while open: the search query, the wheel, and the rebind when the list moved.</summary>
         public void Tick()
         {
-            string q = _search != null ? _search.text : "";
-            if (q != _lastQuery)
-            {
-                _lastQuery = q;
-                if (_session.SetQuery(q)) RowsChanged(true);
-            }
+            if (_session.SetQuery(SearchText)) RowsChanged(true);
+            if (_caretToEndIn > 0 && --_caretToEndIn == 0 && _search.isFocused) _search.MoveTextEnd(false);
+            if (_showAddIn > 0 && --_showAddIn == 0) ShowNewestInFilter();
             SmoothScroll.Tick();
             Bind();
         }
 
         private void Bind()
         {
-            int first = Mathf.Max(0, (int)(_content.anchoredPosition.y / RowH));
-            if (!_dirty && first == _boundFirst) return;
+            VisibleRange(out int first, out int last);
+            if (!_dirty && first == _boundFirst && last == _boundLast) return;
             _dirty = false;
             _boundFirst = first;
+            _boundLast = last;
 
-            for (int p = 0; p < _pool.Count; p++)
+            int h = 0, t = 0;
+            for (int i = first; i <= last; i++)
             {
-                RowView v = _pool[p];
-                int idx = first + p;
-                if (idx >= _session.Rows.Count)
+                PickerRow row = _session.Rows[i];
+                if (row.Kind == RowKind.Header)
                 {
-                    if (v.Go.activeSelf) v.Go.SetActive(false);
-                    _bound[p] = -1;
-                    v.BoundIndex = -1;
-                    continue;
+                    if (h == _headers.Count) _headers.Add(NewHeader(h));
+                    BindHeader(_headers[h++], row, i);
                 }
-                if (!v.Go.activeSelf) v.Go.SetActive(true);
-                _bound[p] = idx;
-                v.BoundIndex = idx;
-                v.Rt.anchoredPosition = new Vector2(0f, -idx * RowH);
-                BindRow(v, _session.Rows[idx]);
+                else
+                {
+                    if (t == _tileRows.Count) _tileRows.Add(NewTileRow(t));
+                    BindTiles(_tileRows[t++], row);
+                }
             }
-
-            _footer.text = _session.TickedCount + " selected";
+            for (; h < _headers.Count; h++) SetActive(_headers[h].Go, false);
+            for (; t < _tileRows.Count; t++) SetActive(_tileRows[t].Go, false);
         }
 
-        private void BindRow(RowView v, PickerRow row)
+        private void BindHeader(HeaderView v, PickerRow row, int index)
         {
-            bool header = row.Kind == RowKind.Header;
-            v.CheckFrame.gameObject.SetActive(!header);
-            v.Icon.gameObject.SetActive(!header);
-            v.Name.gameObject.SetActive(!header);
-            v.Id.gameObject.SetActive(!header);
-            v.Chevron.gameObject.SetActive(header);
-            v.HeadLabel.gameObject.SetActive(header);
-            v.HeadCount.gameObject.SetActive(header);
+            SetActive(v.Go, true);
+            v.Row = index;
+            v.Rt.anchoredPosition = new Vector2(0f, -row.Top);
+            v.Chevron.localEulerAngles = new Vector3(0f, 0f, _session.IsFolded(row.Group) ? 90f : 0f);
+            v.Label.text = row.Group.Label;
+            v.Count.text = row.Ticked > 0 ? row.Ticked + " / " + row.Shown.Count : row.Shown.Count.ToString();
+            v.Count.color = row.Ticked > 0 ? Green : Muted;
+            bool all = row.Ticked == row.Shown.Count;
+            SetActive(v.AllTick.gameObject, all);
+            HudPrimitives.Stretch(v.AllLabel, 4f, 0f, all ? 16f : 4f, 0f);
+        }
 
-            int style;
-            if (header)
+        private void BindTiles(TileRowView v, PickerRow row)
+        {
+            SetActive(v.Go, true);
+            v.Rt.anchoredPosition = new Vector2(LeftPad, -row.Top);
+            for (int c = 0; c < v.Tiles.Length; c++)
             {
-                style = 0;
-                v.Chevron.text = _session.IsFolded(row.Group) ? "►" : "▼";
-                v.HeadLabel.text = row.Group.Label;
-                v.HeadCount.text = row.Ticked > 0 ? row.Ticked + " / " + row.Shown : row.Shown.ToString();
-            }
-            else
-            {
-                bool on = _session.IsTicked(row.Entry);
-                style = on ? 2 : 1;
-                v.CheckFill.gameObject.SetActive(on);
-                v.CheckFrame.color = on ? Theme.AccentBorder : Theme.TextMuted;
-                Sprite icon = row.Entry.Icon;
-                v.Icon.sprite = icon;
-                v.Icon.enabled = icon != null;
-                v.Name.text = row.Entry.Name;
-                v.Id.text = row.Entry.Id;
-            }
-
-            if (style != v.Style)
-            {
-                v.Style = style;
-                v.Bg.color = style == 0 ? Theme.BgPanel : style == 2 ? Theme.AccentSubtle : Theme.SurfaceInput;
-                Interactions.ApplyStates(v.Btn);
+                Tile tile = v.Tiles[c];
+                bool used = c < row.Count;
+                SetActive(tile.Go, used);
+                tile.Entry = used ? row.Shown[row.First + c] : null;
+                if (!used) continue;
+                Sprite icon = tile.Entry.Icon;
+                tile.Icon.sprite = icon;
+                tile.Icon.enabled = icon != null;
+                tile.Tip.text = tile.Entry.Name;
+                bool ticked = _session.IsTicked(tile.Entry);
+                SetActive(tile.On, ticked);
+                SetActive(tile.Over, ticked);
+                SetActive(tile.First, tile.Entry == _session.FirstMatch);
             }
         }
+
+        private static void SetActive(GameObject go, bool on)
+        {
+            if (go.activeSelf != on) go.SetActive(on);
+        }
+
+#if DEBUG
+        /// <summary>The tile button showing an item right now, or null when it is not on screen.</summary>
+        internal Button TileOf(CatalogueEntry entry)
+        {
+            foreach (TileRowView r in _tileRows)
+                if (r.Go.activeSelf)
+                    foreach (Tile t in r.Tiles)
+                        if (t.Entry == entry && t.Go.activeSelf) return t.Btn;
+            return null;
+        }
+
+        /// <summary>A heading's fold or "All" button, or null when the heading is not on screen.</summary>
+        internal Button HeaderButton(string groupKey, bool all)
+        {
+            foreach (HeaderView h in _headers)
+                if (h.Go.activeSelf && h.Row >= 0 && h.Row < _session.Rows.Count && _session.Rows[h.Row].Group.Key == groupKey)
+                    return all ? h.All : h.Fold;
+            return null;
+        }
+
+        internal TMP_InputField Search => _search;
+
+        internal string PlaceText() => _box.rect.width + "x" + _box.rect.height + " at " + _box.anchoredPosition + (_box.anchoredPosition.x < 0f ? " (left)" : " (right)");
+#endif
 
         // ---- construction helpers ----------------------------------------------------------------------------
 
-        private RowView NewRow(int poolIndex)
+        private HeaderView NewHeader(int number)
         {
-            var v = new RowView();
-            v.Rt = NewRect("row" + poolIndex, _content);
+            var v = new HeaderView();
+            v.Rt = NewRect("heading" + number, _content);
             v.Go = v.Rt.gameObject;
             v.Rt.anchorMin = new Vector2(0f, 1f);
             v.Rt.anchorMax = new Vector2(1f, 1f);
             v.Rt.pivot = new Vector2(0.5f, 1f);
-            v.Rt.sizeDelta = new Vector2(0f, RowH);
-            v.Bg = v.Go.AddComponent<Image>();
-            v.Bg.color = Theme.SurfaceInput;
-            v.Btn = v.Go.AddComponent<Button>();
-            v.Btn.targetGraphic = v.Bg;
-            int p = poolIndex;
-            v.Btn.onClick.AddListener((UnityAction)(() => _onRowClicked(p)));
+            v.Rt.sizeDelta = new Vector2(0f, PickerSession.HeaderH);
 
-            v.CheckFrame = NewImage(v.Rt, "check", Theme.FrameSprite(), Theme.TextMuted);
-            v.CheckFrame.type = Image.Type.Sliced;
-            v.CheckFrame.pixelsPerUnitMultiplier = 2f;
-            Left(v.CheckFrame.rectTransform, 10f, 16f, 16f);
-            v.CheckFill = NewImage(v.CheckFrame.rectTransform, "fill", Theme.RoundedSprite(), Theme.Accent);
-            v.CheckFill.type = Image.Type.Sliced;
-            HudPrimitives.Stretch(v.CheckFill.rectTransform, 3f, 3f, 3f, 3f);
+            v.Fold = NewButton(v.Rt, "fold", () => _onFold(v.Row));
+            HudPrimitives.Stretch(v.Fold.GetComponent<RectTransform>(), 0f, 1f, 62f, 1f);
+            Transform fold = v.Fold.transform;
 
-            v.Icon = NewImage(v.Rt, "icon", null, Color.white);
-            v.Icon.preserveAspect = true;
-            Left(v.Icon.rectTransform, 34f, 24f, 24f);
+            Image chevron = NewImage(fold, "chevron", PickerShapes.Chevron, Ink);
+            v.Chevron = chevron.rectTransform;
+            Centre(v.Chevron, 0f, 13f, 14f);
 
-            v.Name = NewText(v.Rt, "name", Theme.Body, Theme.TextPrimary, TextAnchor.MiddleLeft);
-            Span(v.Name.rectTransform, 66f, 158f);
-            v.Id = NewText(v.Rt, "id", Theme.Caption, Theme.TextMuted, TextAnchor.MiddleRight);
-            Right(v.Id.rectTransform, 10f, 146f);
+            v.Label = NewText(fold, "label", _bold, 12f, Ink, TextAlignmentOptions.Left);
+            HudPrimitives.Stretch(v.Label.rectTransform, 24f, 0f, 62f, 0f);
+            v.Count = NewText(fold, "count", _semi, 11f, Muted, TextAlignmentOptions.Right);
+            RectTransform count = v.Count.rectTransform;
+            count.anchorMin = new Vector2(1f, 0f);
+            count.anchorMax = new Vector2(1f, 1f);
+            count.pivot = new Vector2(1f, 0.5f);
+            count.anchoredPosition = new Vector2(-8f, 0f);
+            count.sizeDelta = new Vector2(54f, 0f);
 
-            v.Chevron = NewText(v.Rt, "chevron", Theme.Caption, Theme.TextMuted, TextAnchor.MiddleCenter);
-            Left(v.Chevron.rectTransform, 10f, 16f, 20f);
-            v.HeadLabel = NewText(v.Rt, "heading", Theme.Label, Theme.TextPrimary, TextAnchor.MiddleLeft, FontStyle.Bold);
-            Span(v.HeadLabel.rectTransform, 34f, 96f);
-            v.HeadCount = NewText(v.Rt, "count", Theme.Caption, Theme.TextMuted, TextAnchor.MiddleRight);
-            Right(v.HeadCount.rectTransform, 10f, 80f);
-
-            v.Go.SetActive(false);
+            v.All = NewButton(v.Rt, "all", () => _onAll(v.Row));
+            RectTransform all = v.All.GetComponent<RectTransform>();
+            all.anchorMin = new Vector2(1f, 0f);
+            all.anchorMax = new Vector2(1f, 1f);
+            all.pivot = new Vector2(1f, 0.5f);
+            all.anchoredPosition = new Vector2(-6f, 0f);
+            all.sizeDelta = new Vector2(54f, -4f);
+            Image edge = NewImage(all, "edge", Theme.FrameSprite(), Muted);
+            edge.type = Image.Type.Sliced;
+            edge.pixelsPerUnitMultiplier = 2f;
+            HudPrimitives.Stretch(edge.rectTransform, 0f, 0f, 0f, 0f);
+            TextMeshProUGUI allText = NewText(all, "label", _semi, 11f, Ink, TextAlignmentOptions.Center);
+            allText.text = L10n.T("All");
+            allText.enableAutoSizing = true;
+            allText.fontSizeMin = 8f;
+            allText.fontSizeMax = 11f;
+            v.AllLabel = allText.rectTransform;
+            v.AllTick = NewImage(all, "tick", PickerShapes.Check, Green);
+            Centre(v.AllTick.rectTransform, 1f, -10f, 11f);
             return v;
         }
 
-        private static Font _font;
-        private static bool _fontMissing;
-
-        /// <summary>
-        /// Unity's built-in UI font. Newer Unity versions name it LegacyRuntime.ttf and reject Arial.ttf, older ones
-        /// know only Arial.ttf; a Text without a font draws nothing.
-        /// </summary>
-        private static Font ArialFont()
+        private TileRowView NewTileRow(int number)
         {
-            if (_font != null || _fontMissing) return _font;
-            foreach (string name in new[] { "LegacyRuntime.ttf", "Arial.ttf" })
-            {
-                try { _font = Resources.GetBuiltinResource<Font>(name); }
-                catch (Exception e) { Core.LogDebug("Built-in font '" + name + "' is not available: " + e.Message); }
-                if (_font != null) return _font;
-            }
-            _fontMissing = true;
-            Core.Log.Error("No built-in UI font was found; the picker's text will not show.");
-            return null;
+            var v = new TileRowView();
+            v.Rt = NewRect("tiles" + number, _content);
+            v.Go = v.Rt.gameObject;
+            v.Rt.anchorMin = v.Rt.anchorMax = v.Rt.pivot = new Vector2(0f, 1f);
+            v.Rt.sizeDelta = new Vector2(TileW * PickerSession.Columns, PickerSession.TileRowH);
+            for (int i = 0; i < v.Tiles.Length; i++) v.Tiles[i] = NewTile(v.Rt, i);
+            return v;
+        }
+
+        private Tile NewTile(Transform parent, int column)
+        {
+            var t = new Tile();
+            t.Btn = NewButton(parent, "tile" + column, () => { if (t.Entry != null) _onItem(t.Entry); });
+            t.Go = t.Btn.gameObject;
+            RectTransform rt = t.Go.GetComponent<RectTransform>();
+            rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(column * TileW + 1f, -1f);
+            rt.sizeDelta = new Vector2(TileW - 2f, PickerSession.TileRowH - 2f);
+
+            Image on = NewImage(rt, "ticked", Theme.RoundedSprite(), GreenFill);
+            on.type = Image.Type.Sliced;
+            on.pixelsPerUnitMultiplier = 2f;
+            HudPrimitives.Stretch(on.rectTransform, 0f, 0f, 0f, 0f);
+            t.On = on.gameObject;
+
+            t.Icon = NewImage(rt, "icon", null, Color.white);
+            t.Icon.preserveAspect = true;
+            RectTransform icon = t.Icon.rectTransform;
+            icon.anchorMin = icon.anchorMax = icon.pivot = new Vector2(0.5f, 0.5f);
+            icon.sizeDelta = new Vector2(IconSize, IconSize);
+
+            // Drawn over the icon, switched together with the fill under it.
+            var over = NewRect("tick", rt);
+            HudPrimitives.Stretch(over, 0f, 0f, 0f, 0f);
+            Image edge = NewImage(over, "edge", Theme.FrameSprite(), Green);
+            edge.type = Image.Type.Sliced;
+            edge.pixelsPerUnitMultiplier = 1.5f;
+            HudPrimitives.Stretch(edge.rectTransform, 0f, 0f, 0f, 0f);
+            Image badge = NewImage(over, "badge", Theme.RoundedSprite(), Green);
+            badge.type = Image.Type.Sliced;
+            badge.pixelsPerUnitMultiplier = 2f;
+            badge.rectTransform.anchorMin = badge.rectTransform.anchorMax = badge.rectTransform.pivot = new Vector2(1f, 0f);
+            badge.rectTransform.anchoredPosition = Vector2.zero;
+            badge.rectTransform.sizeDelta = new Vector2(14f, 14f);
+            Image check = NewImage(badge.rectTransform, "check", PickerShapes.Check, Color.white);
+            HudPrimitives.Stretch(check.rectTransform, 2f, 2f, 2f, 2f);
+            over.gameObject.SetActive(false);
+            on.gameObject.SetActive(false);
+            t.Over = over.gameObject;
+
+            Image first = NewImage(rt, "first match", Theme.FrameSprite(), Blue);
+            first.type = Image.Type.Sliced;
+            HudPrimitives.Stretch(first.rectTransform, -1f, -1f, -1f, -1f);
+            t.First = first.gameObject;
+            t.First.SetActive(false);
+
+            t.Tip = t.Go.AddComponent<Tooltip>();
+            t.Tip.labelOffset = _tooltipOffset;
+            t.Tip.text = "";
+            return t;
         }
 
         private static RectTransform NewRect(string name, Transform parent)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
+            go.layer = parent.gameObject.layer;
             return go.AddComponent<RectTransform>();
-        }
-
-        private static Text NewText(Transform parent, string name, int size, Color color, TextAnchor anchor, FontStyle style = FontStyle.Normal)
-        {
-            var rt = NewRect(name, parent);
-            var t = rt.gameObject.AddComponent<Text>();
-            t.font = ArialFont();
-            t.fontSize = size;
-            t.fontStyle = style;
-            t.color = color;
-            t.alignment = anchor;
-            t.supportRichText = false;
-            t.raycastTarget = false;
-            t.horizontalOverflow = HorizontalWrapMode.Wrap;
-            t.verticalOverflow = VerticalWrapMode.Truncate;
-            return t;
         }
 
         private static Image NewImage(Transform parent, string name, Sprite sprite, Color color)
         {
-            var rt = NewRect(name, parent);
-            var img = rt.gameObject.AddComponent<Image>();
+            var img = NewRect(name, parent).gameObject.AddComponent<Image>();
             img.sprite = sprite;
             img.color = color;
             img.raycastTarget = false;
             return img;
         }
 
-        private static Button NewButton(Transform parent, string name, string label, Color fill, Color text)
+        /// <summary>Invisible until hovered, like the game's own item buttons.</summary>
+        private static Button NewButton(Transform parent, string name, Action onClick)
         {
-            var rt = NewRect(name, parent);
-            var img = rt.gameObject.AddComponent<Image>();
-            img.sprite = Theme.RoundedSprite();
+            Image img = NewImage(parent, name, Theme.RoundedSprite(), Color.white);
             img.type = Image.Type.Sliced;
-            img.color = fill;
-            var btn = rt.gameObject.AddComponent<Button>();
+            img.pixelsPerUnitMultiplier = 2f;
+            img.raycastTarget = true;
+            var btn = img.gameObject.AddComponent<Button>();
             btn.targetGraphic = img;
-            var t = NewText(rt, "label", Theme.Label, text, TextAnchor.MiddleCenter, FontStyle.Bold);
-            t.text = label;
-            HudPrimitives.Stretch(t.rectTransform, 0, 0, 0, 0);
-            Interactions.ApplyStates(btn);
+            ColorBlock colors = btn.colors;
+            colors.normalColor = new Color(1f, 1f, 1f, 0f);
+            colors.selectedColor = colors.normalColor;
+            colors.highlightedColor = Hover;
+            colors.pressedColor = Pressed;
+            colors.fadeDuration = 0.06f;
+            btn.colors = colors;
+            Navigation nav = btn.navigation;
+            nav.mode = Navigation.Mode.None;
+            btn.navigation = nav;
+            btn.onClick.AddListener((UnityAction)onClick);
             return btn;
         }
 
-        /// <summary>Full width minus insets, <paramref name="h"/> tall, <paramref name="top"/> below the parent's top.</summary>
-        private static void Top(RectTransform rt, float left, float top, float right, float h)
+        private static TextMeshProUGUI NewText(Transform parent, string name, TMP_FontAsset font, float size, Color color, TextAlignmentOptions align)
         {
-            rt.anchorMin = new Vector2(0f, 1f);
-            rt.anchorMax = new Vector2(1f, 1f);
-            rt.pivot = new Vector2(0.5f, 1f);
-            rt.offsetMin = new Vector2(left, -top - h);
-            rt.offsetMax = new Vector2(-right, -top);
+            var t = NewRect(name, parent).gameObject.AddComponent<TextMeshProUGUI>();
+            t.font = font;
+            t.fontSize = size;
+            t.color = color;
+            t.alignment = align;
+            t.enableWordWrapping = false;
+            t.overflowMode = TextOverflowModes.Ellipsis;
+            t.richText = false;
+            t.raycastTarget = false;
+            return t;
         }
 
-        private static void Bottom(RectTransform rt, float left, float bottom, float w, float h)
+        /// <summary>A square, vertically centred, its middle <paramref name="x"/> from the parent's left (0) or right (1) edge.</summary>
+        private static void Centre(RectTransform rt, float edge, float x, float size)
         {
-            rt.anchorMin = new Vector2(0f, 0f);
-            rt.anchorMax = new Vector2(0f, 0f);
-            rt.pivot = new Vector2(0f, 0f);
-            rt.anchoredPosition = new Vector2(left, bottom);
-            rt.sizeDelta = new Vector2(w, h);
-        }
-
-        private static void Corner(Button b, float right, float bottom, float w, float h)
-        {
-            var rt = b.GetComponent<RectTransform>();
-            rt.anchorMin = new Vector2(1f, 0f);
-            rt.anchorMax = new Vector2(1f, 0f);
-            rt.pivot = new Vector2(1f, 0f);
-            rt.anchoredPosition = new Vector2(right, bottom);
-            rt.sizeDelta = new Vector2(w, h);
-        }
-
-        /// <summary>Fixed size, vertically centred, <paramref name="x"/> from the row's left edge.</summary>
-        private static void Left(RectTransform rt, float x, float w, float h)
-        {
-            rt.anchorMin = new Vector2(0f, 0.5f);
-            rt.anchorMax = new Vector2(0f, 0.5f);
-            rt.pivot = new Vector2(0f, 0.5f);
-            rt.anchoredPosition = new Vector2(x, 0f);
-            rt.sizeDelta = new Vector2(w, h);
-        }
-
-        /// <summary>Fixed width, row height, <paramref name="right"/> from the row's right edge.</summary>
-        private static void Right(RectTransform rt, float right, float w)
-        {
-            rt.anchorMin = new Vector2(1f, 0f);
-            rt.anchorMax = new Vector2(1f, 1f);
-            rt.pivot = new Vector2(1f, 0.5f);
-            rt.anchoredPosition = new Vector2(-right, 0f);
-            rt.sizeDelta = new Vector2(w, 0f);
-        }
-
-        /// <summary>From <paramref name="left"/> to <paramref name="right"/> of the row's edges, one line tall.</summary>
-        private static void Span(RectTransform rt, float left, float right)
-        {
-            rt.anchorMin = new Vector2(0f, 0.5f);
-            rt.anchorMax = new Vector2(1f, 0.5f);
+            rt.anchorMin = rt.anchorMax = new Vector2(edge, 0.5f);
             rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.offsetMin = new Vector2(left, -10f);
-            rt.offsetMax = new Vector2(-right, 10f);
+            rt.anchoredPosition = new Vector2(x, 0f);
+            rt.sizeDelta = new Vector2(size, size);
         }
     }
 }

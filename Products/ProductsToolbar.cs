@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DooDesch.Localization;
 using Il2CppScheduleOne.DevUtilities;
 using UnityEngine.Events;
 using UnityEngine.UI;
@@ -10,7 +11,7 @@ namespace Filterwise.Products
 {
     /// <summary>
     /// The filter controls of the Products app (DESIGN.md section 3): a search field across the full width under the
-    /// red top bar, a row of chips under it (Favourites, drug type, Listed, Sort, Effect), the effect tick list under
+    /// red top bar, a row of chips under it (Favourites, drug type, Mod, Listed, Sort, Effect), the effect tick list under
     /// the chips, and a "No products match." line at the top of the product list.
     ///
     /// Everything sits in the app's own column (<c>App.appContainer</c>: Background, Header, Content in a vertical
@@ -25,7 +26,6 @@ namespace Filterwise.Products
     internal sealed class ProductsToolbar
     {
         private const string DonorPath = "Messages/Container/CounterofferInterface/Selection/Container/SearchInput";
-        private const string NoMatchText = "No products match.";
         private const float RowGap = 6f * ProductChip.Scale;
         private const int TopPad = (int)(4f * ProductChip.Scale);
         private const int BottomPad = (int)(6f * ProductChip.Scale);
@@ -36,7 +36,7 @@ namespace Filterwise.Products
         private GameObject _row;
         private GameObject _noMatch;
         private Text _donor;
-        private ProductChip _fav, _type, _listed, _sort, _effect;
+        private ProductChip _fav, _type, _mod, _listed, _sort, _effect;
         private ProductsEffectList _effects;
         private Il2CppScheduleOne.GameInput.ExitDelegate _exit;
 
@@ -72,6 +72,7 @@ namespace Filterwise.Products
             _row = BuildRow();
             _fav = Chip("fav", () => { CloseEffects(); ProductsController.ToggleFavourites(); });
             _type = Chip("type", () => { CloseEffects(); ProductsController.CycleType(); });
+            _mod = Chip("mod", () => { CloseEffects(); ProductsController.CycleGroup(); });
             _listed = Chip("listed", () => { CloseEffects(); ProductsController.CycleListed(); });
             _sort = Chip("sort", () => { CloseEffects(); ProductsController.CycleSort(); });
             // Last: its list opens directly under the row, next to it.
@@ -207,13 +208,28 @@ namespace Filterwise.Products
         /// <summary>Gives every chip the word for its state. Widths follow the words.</summary>
         private void Paint()
         {
-            _fav?.Set("Favourites", ProductFilterState.FavouritesOnly);
-            _type?.Set(ProductFilterState.Type.HasValue ? ProductFilterState.Type.Value.ToString() : "All types", ProductFilterState.Type.HasValue);
-            _listed?.Set(ProductFilterState.Listed == ListedMode.Listed ? "Listed" : ProductFilterState.Listed == ListedMode.Unlisted ? "Unlisted" : "Listed: all",
+            _fav?.Set(L10n.T("Favourites"), ProductFilterState.FavouritesOnly);
+            _type?.Set(ProductFilterState.Type.HasValue ? TypeName(ProductFilterState.Type.Value) : L10n.T("All types"), ProductFilterState.Type.HasValue);
+            string mod = ProductFilterState.GroupKey;
+            _mod?.Set(mod != null ? ProductGroups.Label(mod) : L10n.T("Mod: all"), mod != null);
+            _mod?.Show(ProductsController.GroupKeys.Count > 0);
+            _listed?.Set(ProductFilterState.Listed == ListedMode.Listed ? L10n.T("Listed") : ProductFilterState.Listed == ListedMode.Unlisted ? L10n.T("Unlisted") : L10n.T("Listed: all"),
                 ProductFilterState.Listed != ListedMode.Any);
-            _sort?.Set("Sort: " + ProductRank.Caption(ProductFilterState.Sort), ProductFilterState.Sort != SortMode.Default);
+            _sort?.Set(L10n.T("Sort: {0}", ProductRank.Caption(ProductFilterState.Sort)), ProductFilterState.Sort != SortMode.Default);
             int ticked = ProductFilterState.EffectIds.Count;
-            _effect?.Set("Effect" + (ticked > 0 ? " (" + ticked + ")" : ""), ticked > 0 || EffectListOpen);
+            _effect?.Set(ticked > 0 ? L10n.T("Effect ({0})", ticked) : L10n.T("Effect"), ticked > 0 || EffectListOpen);
+        }
+
+        private static string TypeName(Il2CppScheduleOne.Product.EDrugType type)
+        {
+            switch (type)
+            {
+                case Il2CppScheduleOne.Product.EDrugType.Marijuana: return L10n.T("Marijuana");
+                case Il2CppScheduleOne.Product.EDrugType.Methamphetamine: return L10n.T("Methamphetamine");
+                case Il2CppScheduleOne.Product.EDrugType.Cocaine: return L10n.T("Cocaine");
+                case Il2CppScheduleOne.Product.EDrugType.Shrooms: return L10n.T("Shrooms");
+                default: return type.ToString();
+            }
         }
 
         /// <summary>Shows the filter state on the field, the chips and the tick list, after a change from anywhere.</summary>
@@ -227,7 +243,7 @@ namespace Filterwise.Products
         /// <summary>Presses a chip through its own click listener. False when there is no such chip.</summary>
         internal bool PressChip(string word)
         {
-            ProductChip chip = word == "fav" ? _fav : word == "type" ? _type : word == "listed" ? _listed
+            ProductChip chip = word == "fav" ? _fav : word == "type" ? _type : word == "mod" ? _mod : word == "listed" ? _listed
                 : word == "sort" ? _sort : word == "effect" ? _effect : null;
             return chip != null && chip.Click();
         }
@@ -314,7 +330,7 @@ namespace Filterwise.Products
                 for (int i = clone.transform.childCount - 1; i >= 0; i--)
                     UnityEngine.Object.Destroy(clone.transform.GetChild(i).gameObject);
                 Text text = clone.GetComponent<Text>();
-                if (text != null) text.text = NoMatchText;
+                if (text != null) text.text = L10n.T("No products match.");
                 LayoutElement element = clone.GetComponent<LayoutElement>();
                 if (element == null) element = clone.AddComponent<LayoutElement>();
                 element.minHeight = 30f;
@@ -355,7 +371,7 @@ namespace Filterwise.Products
             _field = null;
             _row = null;
             _noMatch = null;
-            _fav = _type = _listed = _sort = _effect = null;
+            _fav = _type = _mod = _listed = _sort = _effect = null;
         }
 
         private static void Gone(GameObject go)
@@ -386,8 +402,8 @@ namespace Filterwise.Products
                 sb.Append("; chip row at sibling ").Append(_row.transform.GetSiblingIndex());
                 if (rect != null) sb.Append(" ").Append(Mathf.Round(rect.rect.width)).Append("x").Append(Mathf.Round(rect.rect.height));
                 sb.Append(":");
-                foreach (ProductChip c in new[] { _fav, _type, _listed, _sort, _effect })
-                    if (c != null) sb.Append(" [").Append(c.Caption).Append(c.IsOn ? " ON " : " off ").Append(Mathf.Round(c.Width)).Append("px]");
+                foreach (ProductChip c in new[] { _fav, _type, _mod, _listed, _sort, _effect })
+                    if (c != null) sb.Append(" [").Append(c.Caption).Append(!c.Root.activeSelf ? " hidden " : c.IsOn ? " ON " : " off ").Append(Mathf.Round(c.Width)).Append("px]");
             }
             sb.Append("; ").Append(_effects != null ? _effects.Describe() : "no effect list");
             sb.Append("; no-match line ").Append(_noMatch == null ? "not built" : _noMatch.activeSelf ? "showing" : "hidden");

@@ -28,9 +28,8 @@ namespace Filterwise.Products
     /// ProductManager's events: no IL2CPP delegate has to be kept alive or removed again (DESIGN.md section 5,
     /// "Event delegates").
     ///
-    /// Seam for headings registered through the API (#513): <see cref="ProductFacts"/> is where a product would carry
-    /// its heading key (from <c>Headings.BuildClaims</c>), and <see cref="ProductFilterState.Matches"/> where a heading
-    /// filter would test it.
+    /// Headings registered through the API are a filter here too (<see cref="ProductGroups"/>): the Mod chip shows the
+    /// products of one mod, or only the game's.
     /// </summary>
     internal static class ProductsController
     {
@@ -101,6 +100,7 @@ namespace Filterwise.Products
             if (!IsAttached) Attach("first open");
             if (!IsAttached) return;
             _groupsStale = true;
+            RefreshGroupKeys();
             _bar.Sync();
             Apply(_scrollTop, "app opened");
         }
@@ -326,6 +326,8 @@ namespace Filterwise.Products
                 int e = entries != null ? entries.Count : 0;
                 int fe = favEntries != null ? favEntries.Count : 0;
                 if (e != _seenEntries || fe != _seenFavEntries) { _dirty = true; _groupsStale = true; }
+                // A new product can be the first of its mod, which brings the Mod chip or another step in it.
+                if (e != _seenEntries) { RefreshGroupKeys(); _bar.Sync(); }
                 if (ProductFilterState.Listed != ListedMode.Any)
                 {
                     var listed = ProductManager.ListedProducts;
@@ -382,6 +384,16 @@ namespace Filterwise.Products
             Changed("type " + (next.HasValue ? next.Value.ToString() : "all"));
         }
 
+        /// <summary>Every mod, then the game's own products, then each mod heading with a product in the app, then all again.</summary>
+        internal static void CycleGroup()
+        {
+            RefreshGroupKeys();
+            int at = ProductFilterState.GroupKey == null ? -1 : GroupKeys.IndexOf(ProductFilterState.GroupKey);
+            ProductFilterState.GroupKey = at + 1 < GroupKeys.Count ? GroupKeys[at + 1] : null;
+            RefreshGroupKeys();
+            Changed("mod " + (ProductFilterState.GroupKey ?? "all"));
+        }
+
         internal static void CycleListed()
         {
             ProductFilterState.Listed = ProductFilterState.Listed == ListedMode.Any ? ListedMode.Listed
@@ -436,6 +448,7 @@ namespace Filterwise.Products
             bool active = ProductFilterState.IsActive;
             string[] tokens = ProductFilterState.Tokens();
             HashSet<IntPtr> listed = null, favourited = null;
+            ProductGroups mods = ProductFilterState.GroupKey != null ? ProductGroups.Read() : null;
             if (active)
             {
                 listed = PointerSet(ProductManager.ListedProducts);
@@ -445,8 +458,8 @@ namespace Filterwise.Products
             var perParent = new Dictionary<IntPtr, int>();
             int changed = 0;
             int shown = 0, total = 0, favShown = 0, favTotal = 0;
-            Filter(_app.entries, active, tokens, listed, favourited, perParent, ref shown, ref total, ref changed);
-            Filter(_app.favouriteEntries, active, tokens, listed, favourited, perParent, ref favShown, ref favTotal, ref changed);
+            Filter(_app.entries, active, tokens, listed, favourited, mods, perParent, ref shown, ref total, ref changed);
+            Filter(_app.favouriteEntries, active, tokens, listed, favourited, mods, perParent, ref favShown, ref favTotal, ref changed);
 
             int groupsShown = 0;
             bool groupChanged = false;
@@ -500,7 +513,7 @@ namespace Filterwise.Products
         }
 
         private static void Filter(Il2CppSystem.Collections.Generic.List<ProductEntry> list, bool active, string[] tokens,
-            HashSet<IntPtr> listed, HashSet<IntPtr> favourited, Dictionary<IntPtr, int> perParent,
+            HashSet<IntPtr> listed, HashSet<IntPtr> favourited, ProductGroups mods, Dictionary<IntPtr, int> perParent,
             ref int shown, ref int total, ref int changed)
         {
             if (list == null) return;
@@ -513,7 +526,7 @@ namespace Filterwise.Products
                 if (active)
                 {
                     ProductFacts f = ProductFacts.For(e.Definition);
-                    show = f != null && ProductFilterState.Matches(f, tokens, listed, favourited);
+                    show = f != null && ProductFilterState.Matches(f, tokens, listed, favourited, mods);
                 }
                 GameObject go = e.gameObject;
                 if (go.activeSelf != show) { go.SetActive(show); changed++; }
@@ -558,6 +571,25 @@ namespace Filterwise.Products
         }
 
         // ---- options -------------------------------------------------------------------------------------------
+
+        /// <summary>What the Mod chip cycles through. Empty while every product is the game's; the chip is hidden then.</summary>
+        internal static List<string> GroupKeys { get; private set; } = new();
+
+        private static void RefreshGroupKeys()
+        {
+            var ids = new List<string>();
+            if (AppAlive && _app.entries != null)
+            {
+                var entries = _app.entries;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    ProductEntry e = entries[i];
+                    ProductFacts f = e != null ? ProductFacts.For(e.Definition) : null;
+                    if (f != null) ids.Add(f.Id);
+                }
+            }
+            GroupKeys = ProductGroups.Read().Options(ids, ProductFilterState.GroupKey);
+        }
 
         /// <summary>Drug types with at least one product in the app, in the enum's order.</summary>
         internal static List<EDrugType> TypesPresent()
