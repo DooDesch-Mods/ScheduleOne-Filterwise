@@ -94,7 +94,7 @@ Filters.Heading("author.mymod", "strains", "My Strains", sortOrder: 100)
 
 ## Credits
 
-Built by DooDesch. The check mark icon is from [Lucide](https://lucide.dev) (ISC). This mod is written with help from generative AI tools (Anthropic Claude, OpenAI Codex).
+Built by DooDesch. Thanks to fadestyle for ideas and a lot of testing. The check mark icon is from [Lucide](https://lucide.dev) (ISC). This mod is written with help from generative AI tools (Anthropic Claude, OpenAI Codex).
 
 ## License
 
