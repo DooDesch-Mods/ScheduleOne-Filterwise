@@ -51,8 +51,8 @@ namespace Filterwise.Catalogue
     ///
     /// Which items: every registry item the game marks <c>UsableInFilters</c> (vanilla's own test,
     /// ScheduleOne.UI.Items/FilterConfigPanel.cs:275), plus every item a mod claims through the API even when the flag
-    /// is off - Breed to Seed keeps its 723 strains out of the vanilla grid that way and claims only what the save
-    /// knows (BreedToSeed/Catalog/StrainRegistrar.cs:377-381).
+    /// is off. A mod with a large catalogue can keep it out of the game's own grid that way and claim only what the
+    /// save knows.
     ///
     /// Which heading: a claim puts the item under the claiming mod's heading. An unclaimed item the game itself
     /// brought sits under its <c>EItemCategory</c>. An unclaimed item a mod added sits under "Other", last and folded.
