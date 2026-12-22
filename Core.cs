@@ -5,7 +5,7 @@ using MelonLoader;
 using Snitch.Api;
 #endif
 
-[assembly: MelonInfo(typeof(Filterwise.Core), "Filterwise", DooDesch.ModVersion.Current, "DooDesch", "https://github.com/DooDesch-Mods/ScheduleOne-Filterwise")]
+[assembly: MelonInfo(typeof(Filterwise.Core), "Filterwise", DooDesch.ModVersion.Current, "DooDesch, fadestyle", "https://github.com/DooDesch-Mods/ScheduleOne-Filterwise")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 
 namespace Filterwise
