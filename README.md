@@ -9,6 +9,8 @@ Set a storage filter in seconds, and find any product in the Products app.
 ![MelonLoader](https://img.shields.io/badge/MelonLoader-0.7.3+-green)
 [![Discord](https://mods.doodesch.de/img/badge.svg)](https://mods.doodesch.de) [![Polyfill](https://polyfill.doomods.com/badge/filterwise.svg)](https://polyfill.doomods.com/mod/filterwise)
 
+[![MLVScan Filterwise.dll](https://mlvscan.com/attestations/att_ze-7yRGBZ9FrKhc6qCGLErL2/badge.svg)](https://mlvscan.com/attestations/att_ze-7yRGBZ9FrKhc6qCGLErL2)
+
 ![Filterwise](https://raw.githubusercontent.com/DooDesch-Mods/ScheduleOne-Filterwise/main/docs/img/header.jpg)
 
 ## Storage, stations and vehicles
