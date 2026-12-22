@@ -9,8 +9,7 @@ namespace Filterwise.Products
     /// "Unlisted", "Sort: A-Z"), the dark fill says the chip is filtering.
     ///
     /// The look is the clipboard's <c>.chip</c> rule (Clipwise/Assets/clipwise/app.css:99-122) on the app's ruler: the
-    /// app column is about 1200 units wide, so every CSS pixel is multiplied by <see cref="Scale"/>. Breed to Seed's
-    /// chips on the same screen use the same numbers, so both read as one control set.
+    /// app column is about 1200 units wide, so every CSS pixel is multiplied by <see cref="Scale"/>.
     ///
     /// The label is a clone of a label the app already shows, which carries the app's font across. No hover tint:
     /// <see cref="Selectable.Transition.None"/>, so the on/off colours are the only state.
