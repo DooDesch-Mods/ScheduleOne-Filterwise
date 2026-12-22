@@ -56,6 +56,11 @@ def ticked(text):
     return int(m.group(1)) if m else -1
 
 
+def sounds(text):
+    m = re.search(r"sounds played: page (\d+), tick (\d+), mark (\d+)", text)
+    return tuple(int(v) for v in m.groups()) if m else (0, 0, 0)
+
+
 def main():
     global args
     ap = argparse.ArgumentParser()
@@ -64,6 +69,7 @@ def main():
     args = ap.parse_args()
 
     run("fwdemo")
+    quiet = sounds(state())
     run("fwpick")
     time.sleep(1)
     t = state()
@@ -82,7 +88,10 @@ def main():
             run("fwui tick " + item)
     t = state()
     before = slot_items(t)[1]
+    check("opening turns a page", sounds(t)[0] == quiet[0] + 1, t)
+    marks = sounds(t)[2]
     t = run("fwui tick ogkush") + state()
+    check("a tick sounds like the marker", sounds(t)[2] == marks + 1, t)
     check("one click writes to the slot at once", slot_items(t)[1] == before + 1, t)
     t = run("fwui tick sourdiesel") + state()
     check("second click without Shift, picker stays open", slot_items(t)[1] == before + 2 and "picker open" in t, t)
@@ -94,6 +103,8 @@ def main():
     t = run("fwui enter") + state()
     check("Enter toggles the first match", slot_items(t)[1] == before + 1, t)
     run("fwui enter")
+    run("fwui search c")
+    shot("one letter")
     run("fwui search zzzz")
     t = state()
     check("no match gives an empty list", "-> 0 matches" in t, t)
@@ -120,6 +131,27 @@ def main():
     t = state()
     check("reopening shows the same ticks", ticked(t) == before + 2, t)
     run("fwui close")
+
+    # Slowed down, so a screenshot lands inside the movement.
+    run("fwpick")
+    time.sleep(1)
+    run("fwui pace 25")
+    run("fwui tick ogkush")
+    shot("hop")
+    run("fwui close")
+    time.sleep(1)
+    shot("folding shut")
+    run("fwpick")
+    t = state()
+    check("opens again while it still folds shut", "picker open" in t and "Last route: filterwise" in t, t)
+    shot("folding open")
+    run("fwui pace 1")
+    time.sleep(1)
+    run("fwui tick ogkush")
+    shot("open after the fold")
+    run("fwui close")
+    time.sleep(0.5)
+    shot("closed")
 
     run("fwpick pad")
     time.sleep(1)

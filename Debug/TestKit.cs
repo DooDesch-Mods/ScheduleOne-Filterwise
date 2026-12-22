@@ -497,6 +497,8 @@ namespace Filterwise.Debugging
                 }
             }
 
+            sb.Append("\n  sounds played: page ").Append(PickerSounds.Pages).Append(", tick ").Append(PickerSounds.Ticks)
+              .Append(", mark ").Append(PickerSounds.Marks);
             sb.Append("\n  hooks: ").Append(HookState());
 
             PickerSession s = PickerController.Session;
@@ -607,12 +609,17 @@ namespace Filterwise.Debugging
                     w.VisibleRange(out int first, out int last);
                     Say("fwui: rows " + first + "-" + last + " on screen.");
                     break;
+                case "pace":
+                    if (!float.TryParse(arg, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float pace) || pace <= 0f) { Complain("fwui: pace needs a number above 0; 1 is real speed."); return; }
+                    PickerMotion.Pace = pace;
+                    Say("fwui: movement takes " + pace + " times as long.");
+                    break;
                 case "close":
                     PickerController.Close("fwui close");
                     Say("fwui: closed.");
                     break;
                 default:
-                    Complain("fwui: use search <text> | enter | tick <itemId> | all <heading> | fold <heading> | scroll <n> | close.");
+                    Complain("fwui: use search <text> | enter | tick <itemId> | all <heading> | fold <heading> | scroll <n> | pace <x> | close.");
                     break;
             }
         }

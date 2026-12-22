@@ -237,6 +237,7 @@ namespace Filterwise.Picker
         {
             _session.Toggle(entry);
             Changed();
+            Answer(new List<CatalogueEntry> { entry });
         }
 
         internal static void ToggleFold(int row)
@@ -249,8 +250,20 @@ namespace Filterwise.Picker
         internal static void ToggleAll(int row)
         {
             if (!HeaderAt(row, out PickerRow header)) return;
+            // Taken before the change: only the items that go onto the filter hop.
+            List<CatalogueEntry> open = header.Shown.FindAll(e => !_session.IsTicked(e));
             _session.ToggleAll(header);
             Changed();
+            Answer(open);
+        }
+
+        /// <summary>The pen and a hop for what is ticked now, a soft tick when items came off.</summary>
+        private static void Answer(List<CatalogueEntry> touched)
+        {
+            bool on = false;
+            foreach (CatalogueEntry e in touched)
+                if (_session.IsTicked(e)) { _window.Pop(e); on = true; }
+            PickerSounds.Play(on ? PickerSounds.Mark : PickerSounds.Tick);
         }
 
         private static bool HeaderAt(int row, out PickerRow header)
@@ -328,7 +341,16 @@ namespace Filterwise.Picker
         /// </summary>
         internal static void Tick()
         {
-            if (!IsOpen) return;
+            if (!IsOpen)
+            {
+                try { _keptWindow?.TickClosed(); }
+                catch (Exception e)
+                {
+                    Core.Log.Error("The picker could not fold shut; it is built again on the next open: " + e);
+                    _keptWindow = null;
+                }
+                return;
+            }
             try
             {
                 if (_window.IsGone)

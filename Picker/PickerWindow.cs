@@ -54,6 +54,7 @@ namespace Filterwise.Picker
         private TextMeshProUGUI _empty;
         private TMP_FontAsset _bold, _semi;
         private Vector2 _tooltipOffset;
+        private PickerMotion _motion;
 
         private readonly List<HeaderView> _headers = new();
         private readonly List<TileRowView> _tileRows = new();
@@ -69,6 +70,9 @@ namespace Filterwise.Picker
 
         private int _caretToEndIn;
         private int _showAddIn;
+
+        private CatalogueEntry _hovered;
+        private Vector3 _mouseAt;
 
         private sealed class HeaderView
         {
@@ -94,11 +98,13 @@ namespace Filterwise.Picker
         private sealed class Tile
         {
             public GameObject Go;
+            public RectTransform Rt;
             public Button Btn;
             public GameObject On;
             public GameObject Over;
             public GameObject First;
             public Image Icon;
+            public RectTransform Badge;
             public Tooltip Tip;
             public CatalogueEntry Entry;
         }
@@ -170,6 +176,8 @@ namespace Filterwise.Picker
             HudPrimitives.Stretch(_empty.rectTransform, 8f, 0f, 8f, 0f);
             _empty.gameObject.SetActive(false);
 
+            _motion = new PickerMotion(_box, _list.GetComponent<RectTransform>());
+
             _search.onSubmit.AddListener((UnityAction<string>)new Action<string>(_ => onEnter()));
         }
 
@@ -178,6 +186,7 @@ namespace Filterwise.Picker
         /// <summary>Takes over the game's search window, which must be active already.</summary>
         public void Open(PickerSession session)
         {
+            _motion.FinishClose();
             _session = session;
             _gameSize = _box.sizeDelta;
             _gamePos = _box.anchoredPosition;
@@ -192,6 +201,11 @@ namespace Filterwise.Picker
             RowsChanged(true);
             Focus(false);
             ShowNewestSoon();
+            // The item under the pointer at that moment was not chosen by moving there.
+            _mouseAt = Input.mousePosition;
+            _hovered = null;
+            _motion.Open();
+            PickerSounds.Play(PickerSounds.Page);
         }
 
         public void Close()
@@ -199,9 +213,16 @@ namespace Filterwise.Picker
             _session = null;
             _caretToEndIn = 0;
             _showAddIn = 0;
+            _hovered = null;
             SmoothScroll.Clear();
             foreach (TileRowView r in _tileRows) foreach (Tile t in r.Tiles) t.Entry = null;
-            if (_list != null) _list.SetActive(false);
+            bool folds = _resized && !IsGone;
+            if (folds)
+            {
+                PickerSounds.Play(PickerSounds.Page);
+                _motion.Close();
+            }
+            if (_list != null && !_motion.Closing) _list.SetActive(false);
             if (_gameList != null) _gameList.SetActive(true);
             if (!_resized) return;
             _resized = false;
@@ -333,6 +354,59 @@ namespace Filterwise.Picker
             if (_showAddIn > 0 && --_showAddIn == 0) ShowNewestInFilter();
             SmoothScroll.Tick();
             Bind();
+            _motion.Step();
+            DrawPops();
+            Hovering();
+        }
+
+        /// <summary>Per frame while the picker is closed: the sheet folding shut.</summary>
+        public void TickClosed()
+        {
+            if (_motion.Closing) _motion.Step();
+        }
+
+        /// <summary>An item that was just ticked hops once, and its green tick grows in.</summary>
+        public void Pop(CatalogueEntry entry) => _motion.Pop(entry);
+
+        private void DrawPops()
+        {
+            if (!_motion.Popping) return;
+            foreach (TileRowView r in _tileRows)
+                foreach (Tile t in r.Tiles)
+                {
+                    float k = _motion.PopOf(t.Entry);
+                    float near = 1f - Mathf.Pow(1f - k, 3f);
+                    t.Icon.rectTransform.localScale = Vector3.one * (k < 1f ? 1f + 0.12f * Mathf.Sin(Mathf.PI * k) : 1f);
+                    t.Badge.localScale = Vector3.one * (0.55f + 0.45f * near);
+                }
+            _motion.DropFinishedPops();
+        }
+
+        /// <summary>
+        /// Ticks when the pointer moves onto another item. Read from the pointer position: an event handler on the tile
+        /// would take the mouse wheel away from the list.
+        /// </summary>
+        private void Hovering()
+        {
+            Vector3 mouse = Input.mousePosition;
+            if (mouse == _mouseAt) return;
+            _mouseAt = mouse;
+            CatalogueEntry at = EntryAt(mouse);
+            if (at == _hovered) return;
+            _hovered = at;
+            if (at != null) PickerSounds.Play(PickerSounds.Tick);
+        }
+
+        private CatalogueEntry EntryAt(Vector2 screenPoint)
+        {
+            if (!RectTransformUtility.RectangleContainsScreenPoint(_viewport, screenPoint, null)) return null;
+            foreach (TileRowView r in _tileRows)
+            {
+                if (!r.Go.activeSelf || !RectTransformUtility.RectangleContainsScreenPoint(r.Rt, screenPoint, null)) continue;
+                foreach (Tile t in r.Tiles)
+                    if (t.Go.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(t.Rt, screenPoint, null)) return t.Entry;
+            }
+            return null;
         }
 
         private void Bind()
@@ -497,6 +571,7 @@ namespace Filterwise.Picker
             t.Btn = NewButton(parent, "tile" + column, () => { if (t.Entry != null) _onItem(t.Entry); });
             t.Go = t.Btn.gameObject;
             RectTransform rt = t.Go.GetComponent<RectTransform>();
+            t.Rt = rt;
             rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0f, 1f);
             rt.anchoredPosition = new Vector2(column * TileW + 1f, -1f);
@@ -527,6 +602,7 @@ namespace Filterwise.Picker
             badge.rectTransform.anchorMin = badge.rectTransform.anchorMax = badge.rectTransform.pivot = new Vector2(1f, 0f);
             badge.rectTransform.anchoredPosition = Vector2.zero;
             badge.rectTransform.sizeDelta = new Vector2(14f, 14f);
+            t.Badge = badge.rectTransform;
             Image check = NewImage(badge.rectTransform, "check", PickerShapes.Check, Color.white);
             HudPrimitives.Stretch(check.rectTransform, 2f, 2f, 2f, 2f);
             over.gameObject.SetActive(false);
