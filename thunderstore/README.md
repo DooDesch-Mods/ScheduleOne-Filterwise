@@ -61,7 +61,7 @@ English, German, French, Spanish, Italian, Japanese, Portuguese and Chinese.
 
 [![DooDesch Mods on Discord](https://mods.doodesch.de/img/card.svg)](https://mods.doodesch.de)
 
-The check mark icon is from [Lucide](https://lucide.dev) (ISC). This mod is written with help from generative AI tools (Anthropic Claude, OpenAI Codex).
+Thanks to fadestyle for ideas and a lot of testing. The check mark icon is from [Lucide](https://lucide.dev) (ISC). This mod is written with help from generative AI tools (Anthropic Claude, OpenAI Codex).
 
 If you have fun with it, a like on the [Thunderstore page](https://thunderstore.io/c/schedule-i/p/DooDesch/Filterwise/) really helps other people find it (thumbs up next to Download, you need to be logged in) - ty either way, and lemme know if anything breaks or you've got ideas
 
