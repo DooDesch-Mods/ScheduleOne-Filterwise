@@ -24,6 +24,7 @@
     <IsPackable>false</IsPackable>
     <RootNamespace>Filterwise</RootNamespace>
     <AssemblyName>Filterwise</AssemblyName>
+    <Authors>DooDesch, fadestyle</Authors>
     <NeutralLanguage>en-US</NeutralLanguage>
     <!-- NEVER bumped. The release version comes from the tag: CI builds with -p:Version=X.Y.Z, a global MSBuild
          property that cannot be overwritten from here. A local build says 0.0.0-dev.
