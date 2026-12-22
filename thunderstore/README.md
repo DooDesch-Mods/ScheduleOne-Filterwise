@@ -4,9 +4,10 @@
 
 Set a storage filter in seconds, and find any product in the Products app.
 
+![Version](https://img.shields.io/badge/version-1.0.0-blue)
 ![Game](https://img.shields.io/badge/game-Schedule%20I-purple)
 ![MelonLoader](https://img.shields.io/badge/MelonLoader-0.7.3+-green)
-[![Discord](https://mods.doodesch.de/img/badge.svg)](https://mods.doodesch.de)
+[![Discord](https://mods.doodesch.de/img/badge.svg)](https://mods.doodesch.de) [![Polyfill](https://polyfill.doomods.com/badge/filterwise.svg)](https://polyfill.doomods.com/mod/filterwise)
 
 ## Storage, stations and vehicles
 
@@ -34,10 +35,9 @@ A search field and six buttons above your products:
 - Sort
 - Effects (a product must have every effect you tick)
 
-## Install
+## Requirements
 
-1. Install [MelonLoader](https://melonwiki.xyz/) 0.7.3 or newer.
-2. Put `Filterwise.dll` into the game's `Mods` folder.
+- [MelonLoader](https://melonwiki.xyz/) 0.7.3 or newer
 
 ## Multiplayer
 
@@ -50,6 +50,8 @@ English, German, French, Spanish, Italian, Japanese, Portuguese and Chinese.
 ## Community
 
 [![DooDesch Mods on Discord](https://mods.doodesch.de/img/card.svg)](https://mods.doodesch.de)
+
+This mod is written with help from generative AI tools (Anthropic Claude, OpenAI Codex).
 
 If you have fun with it, a like on the [Thunderstore page](https://thunderstore.io/c/schedule-i/p/DooDesch/Filterwise/) really helps other people find it (thumbs up next to Download, you need to be logged in) - ty either way, and lemme know if anything breaks or you've got ideas
 
