@@ -55,7 +55,8 @@ namespace Filterwise.Debugging
             if (parts.Length == 0) return false;
             string cmd = parts[0].ToLowerInvariant();
             if (cmd != "fwhelp" && cmd != "fwheadings" && cmd != "fwselftest" && cmd != "fwpick" && cmd != "fwstate"
-                && cmd != "fwui" && cmd != "fwdemo" && cmd != "fwpicker" && cmd != "fwprod" && cmd != "fwdump") return false;
+                && cmd != "fwui" && cmd != "fwdemo" && cmd != "fwpicker" && cmd != "fwprod" && cmd != "fwdump"
+                && cmd != "fwclear" && cmd != "fwscale") return false;
 
             // Both SubmitCommand overloads can fire for one submission (the string body calls the list body), so
             // the side effects run once per identical command and frame.
@@ -78,6 +79,8 @@ namespace Filterwise.Debugging
                     case "fwpicker": PickerSwitch(parts); break;
                     case "fwprod": Prod(parts); break;
                     case "fwdump": Dump(); break;
+                    case "fwclear": Clear(); break;
+                    case "fwscale": Scale(parts); break;
                 }
             }
             catch (Exception e) { Complain("console command '" + cmd + "' failed: " + e); }
@@ -94,6 +97,8 @@ namespace Filterwise.Debugging
               + "  fwstate      which window opened and why, catalogue, ticked items, visible rows, last write\n"
               + "  fwui search <text> | enter | tick <itemId> | all <heading> | fold <heading> | scroll <n> | close   (tick, all and fold press the button on screen)\n"
               + "  fwdemo [off|<name>] a demo heading claiming ogkush and sourdiesel; cocaine and meth count as mod items (Other)\n"
+              + "  fwclear      take every item off the filter of the open slot, with the picker closed\n"
+              + "  fwscale <x>  the game's interface scale, 0.7 to 1.5, until the game restarts\n"
               + "  fwpicker on|off   use the picker or the game's own window\n"
               + "  fwprod on|off      switch the Products app filters on or off (on by default)\n"
               + "  fwprod state       switch, filter, rows shown, timing, selected product\n"
@@ -652,6 +657,25 @@ namespace Filterwise.Debugging
             FilterCatalogue.DebugTreatAsModded.Add("cocaine");
             FilterCatalogue.DebugTreatAsModded.Add("meth");
             Say("fwdemo: 'Demo heading' claims ogkush and sourdiesel; cocaine and meth count as mod items and go under Other. Takes effect on the next open.");
+        }
+
+        private static void Clear()
+        {
+            FilterConfigPanel panel = Panel();
+            if (panel == null || !panel.IsOpen || panel.OpenSlot == null) { Complain("fwclear: no filter window is open; use fwpick first."); return; }
+            if (PickerController.IsOpen) { Complain("fwclear: the picker is open; fwui close closes it."); return; }
+            SlotFilter next = panel.OpenSlot.PlayerFilter.Clone();
+            next.ItemIDs.Clear();
+            panel.OpenSlot.SetPlayerFilter(next);
+            panel.RefreshDisplay();
+            Say("fwclear: the slot's filter holds no item.");
+        }
+
+        private static void Scale(string[] parts)
+        {
+            if (parts.Length < 2 || !float.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float scale)) { Complain("fwscale: needs a number from 0.7 to 1.5."); return; }
+            Il2CppScheduleOne.UI.CanvasScaler.SetScaleFactor(scale);
+            Say("fwscale: interface scale " + scale + ".");
         }
 
         private static void PickerSwitch(string[] parts)
