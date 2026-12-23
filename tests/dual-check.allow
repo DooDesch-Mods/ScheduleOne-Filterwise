@@ -1,0 +1,2 @@
+Tooltip::set_text  # TileTip writes the field only on 0.4.7, where the property Text does not exist
+Tooltip::get_text  # same place, reading
