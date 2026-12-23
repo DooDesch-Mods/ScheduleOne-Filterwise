@@ -5,6 +5,15 @@ All notable changes to Filterwise are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-23
+
+### Fixed
+- 0.4.8 beta: the Products app has its search and filters again.
+- 0.4.8 beta: items show their name on hover again.
+
+### Changed
+- fadestyle is now listed as co-author.
+
 ## [1.0.0] - 2026-12-22
 
 First release.
