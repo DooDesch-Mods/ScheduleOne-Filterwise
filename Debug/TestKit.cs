@@ -510,6 +510,7 @@ namespace Filterwise.Debugging
             PickerWindow w = PickerController.Window;
             if (s != null && w != null)
             {
+                sb.Append("\n  hover names: ").Append(w.DebugHoverNames());
                 FilterCatalogue c = s.Catalogue;
                 sb.Append("\n  catalogue ").Append(c.ItemCount).Append(" items, ").Append(c.Groups.Count).Append(" headings, ")
                   .Append(c.ClaimedCount).Append(" claimed, ").Append(c.OtherCount).Append(" under Other, built in ")

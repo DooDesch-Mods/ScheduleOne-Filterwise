@@ -480,7 +480,7 @@ namespace Filterwise.Picker
                 Sprite icon = tile.Entry.Icon;
                 tile.Icon.sprite = icon;
                 tile.Icon.enabled = icon != null;
-                tile.Tip.text = tile.Entry.Name;
+                TileTip.Set(tile.Tip, tile.Entry.Name);
                 bool ticked = _session.IsTicked(tile.Entry);
                 SetActive(tile.On, ticked);
                 SetActive(tile.Over, ticked);
@@ -535,6 +535,21 @@ namespace Filterwise.Picker
             float max = Mathf.Max(0f, _session.Height - _viewport.rect.height);
             float y = _content.anchoredPosition.y;
             _content.anchoredPosition = new Vector2(0f, y >= max ? 0f : Mathf.Min(max, y + by));
+        }
+
+        /// <summary>The names the game would show on hover for the first tiles in view.</summary>
+        internal string DebugHoverNames()
+        {
+            var sb = new System.Text.StringBuilder();
+            int found = 0;
+            for (int step = 0; step < 5 && found < 4; step++)
+                for (int i = 0; i < 4 && found < 4; i++)
+                {
+                    DebugSweepPoint(i, step, out Vector2 at);
+                    Tile t = TileAt(at);
+                    if (t != null) sb.Append(found++ > 0 ? ", " : "").Append('\'').Append(TileTip.Get(t.Tip)).Append('\'');
+                }
+            return found > 0 ? sb.ToString() : "no tile in view";
         }
 
         internal Button DebugTileAt(Vector2 at, out Tooltip tip)
@@ -661,7 +676,7 @@ namespace Filterwise.Picker
 
             t.Tip = t.Go.AddComponent<Tooltip>();
             t.Tip.labelOffset = _tooltipOffset;
-            t.Tip.text = "";
+            TileTip.Set(t.Tip, "");
             return t;
         }
 

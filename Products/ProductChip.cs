@@ -29,7 +29,7 @@ namespace Filterwise.Products
 
         private readonly Image _fill;
         private readonly Image _ring;
-        private readonly Text _label;
+        private readonly PhoneLabel _label;
         private readonly Button _button;
         private readonly LayoutElement _size;
 
@@ -37,11 +37,11 @@ namespace Filterwise.Products
         internal string Word { get; }
         internal GameObject Root { get; }
         internal Selectable Selectable => _button;
-        internal string Caption => _label != null ? _label.text : "";
+        internal string Caption => _label != null ? _label.Text ?? "" : "";
         internal float Width => _size != null ? _size.preferredWidth : 0f;
         internal bool IsOn { get; private set; }
 
-        private ProductChip(string word, GameObject root, Image fill, Image ring, Text label, Button button, LayoutElement size)
+        private ProductChip(string word, GameObject root, Image fill, Image ring, PhoneLabel label, Button button, LayoutElement size)
         {
             Word = word;
             Root = root;
@@ -67,30 +67,30 @@ namespace Filterwise.Products
 
         internal void Set(string caption, bool on)
         {
-            if (_label == null) return;
+            if (_label == null || _label.IsGone) return;
             IsOn = on;
-            _label.text = caption ?? "";
-            _label.color = on ? ActiveInk : Ink;
+            _label.Text = caption ?? "";
+            _label.Color = on ? ActiveInk : Ink;
             if (_fill != null) _fill.color = on ? ActiveGround : Ground;
             if (_ring != null) _ring.color = Edge;
             if (_size != null) _size.preferredWidth = _size.minWidth = Measure(_label);
         }
 
         /// <summary>
-        /// The pill width for its word. <c>preferredWidth</c> can read 0 on a label cloned this frame; seven units per
+        /// The pill width for its word. The label's width can read 0 on a label cloned this frame; seven units per
         /// character stands in then, so the word is never cut.
         /// </summary>
-        private static float Measure(Text label)
+        private static float Measure(PhoneLabel label)
         {
             float w = 0f;
-            try { w = label.preferredWidth; }
+            try { w = label.PreferredWidth; }
             catch (Exception e) { Core.LogDebug("Chip label could not be measured, estimating: " + e.Message); }
-            if (w <= 1f) w = (label.text != null ? label.text.Length : 0) * 7f * Scale;
+            if (w <= 1f) w = (label.Text ?? "").Length * 7f * Scale;
             return Mathf.Ceil(w) + SidePadding * 2f;
         }
 
         /// <summary>A chip in <paramref name="row"/>. <paramref name="donor"/> is any label in the app; only its font travels.</summary>
-        internal static ProductChip Build(Transform row, string word, Text donor, Action onClick)
+        internal static ProductChip Build(Transform row, string word, PhoneLabel donor, Action onClick)
         {
             if (row == null || donor == null) return null;
 
@@ -126,7 +126,7 @@ namespace Filterwise.Products
             size.flexibleHeight = 0f;
 
             Image ring = Ring(rect, Outline);
-            Text label = CloneLabel(rect, donor, FontSize, Ink, TextAnchor.MiddleCenter);
+            PhoneLabel label = CloneLabel(rect, donor, FontSize, Ink, true);
 
             var chip = new ProductChip(word, root, fill, ring, label, button, size);
             chip.Set(word, false);
@@ -155,11 +155,11 @@ namespace Filterwise.Products
         /// components of the donor are removed, so a heading's arrow and star do not come along and no LayoutElement
         /// fights the size the new parent gives.
         /// </summary>
-        internal static Text CloneLabel(Transform parent, Text donor, int fontSize, Color ink, TextAnchor anchor)
+        internal static PhoneLabel CloneLabel(Transform parent, PhoneLabel donor, int fontSize, Color ink, bool centred)
         {
-            if (parent == null || donor == null) return null;
+            if (parent == null || donor == null || donor.IsGone) return null;
 
-            GameObject clone = UnityEngine.Object.Instantiate(donor.gameObject, parent);
+            GameObject clone = UnityEngine.Object.Instantiate(donor.Go, parent);
             clone.name = "Label";
             clone.SetActive(true);
 
@@ -174,19 +174,13 @@ namespace Filterwise.Products
             RectTransform rect = clone.GetComponent<RectTransform>();
             if (rect != null) Stretch(rect);
 
-            var text = clone.GetComponent<Text>();
-            if (text == null) return null;
-            text.text = "";
-            text.fontSize = fontSize;
-            text.fontStyle = FontStyle.Normal;
-            text.color = ink;
-            text.alignment = anchor;
+            PhoneLabel label = PhoneLabel.On(clone);
+            if (label == null) return null;
+            PhoneLabel.DropTranslation(clone);
+            label.Text = "";
             // A chip is measured from its word, so the word is never shrunk or wrapped.
-            text.resizeTextForBestFit = false;
-            text.horizontalOverflow = HorizontalWrapMode.Overflow;
-            text.verticalOverflow = VerticalWrapMode.Overflow;
-            text.raycastTarget = false;
-            return text;
+            label.Style(fontSize, ink, centred);
+            return label;
         }
 
         private static void Kill(Component c)

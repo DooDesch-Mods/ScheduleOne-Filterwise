@@ -46,7 +46,7 @@ namespace Filterwise.Products
             internal string Key;
             internal string Label;
             internal Image Box;
-            internal Text Tick;
+            internal PhoneLabel Tick;
             internal Button Button;
         }
 
@@ -78,7 +78,7 @@ namespace Filterwise.Products
         // ---- opening -------------------------------------------------------------------------------------------
 
         /// <summary>Opens the list under <paramref name="chipRow"/>, built for <paramref name="effects"/> (ID, name, sorted).</summary>
-        internal bool Open(GameObject chipRow, Text donor, List<KeyValuePair<string, string>> effects)
+        internal bool Open(GameObject chipRow, PhoneLabel donor, List<KeyValuePair<string, string>> effects)
         {
             if (_open) return true;
             if (!Build(chipRow, donor, effects)) return false;
@@ -128,15 +128,15 @@ namespace Filterwise.Products
                 if (row.Box != null) row.Box.color = on ? TickedGround : BoxGround;
                 if (row.Tick != null)
                 {
-                    row.Tick.text = on ? Mark : "";
-                    row.Tick.color = on ? TickedInk : BoxInk;
+                    row.Tick.Text = on ? Mark : "";
+                    row.Tick.Color = on ? TickedInk : BoxInk;
                 }
             }
         }
 
         // ---- building ------------------------------------------------------------------------------------------
 
-        private bool Build(GameObject chipRow, Text donor, List<KeyValuePair<string, string>> effects)
+        private bool Build(GameObject chipRow, PhoneLabel donor, List<KeyValuePair<string, string>> effects)
         {
             if (chipRow == null) { Core.Log.Warning("The effect list has no chip row to open under."); return false; }
             if (donor == null) { Core.Log.Warning("The effect list has no label to copy the font from."); return false; }
@@ -258,7 +258,7 @@ namespace Filterwise.Products
             catch (Exception e) { Core.Log.Warning("The effect list will not close when the pointer leaves it: " + e.Message); }
         }
 
-        private bool BoxFor(Row row, Text donor)
+        private bool BoxFor(Row row, PhoneLabel donor)
         {
             var go = new GameObject("Filterwise_Tick_" + row.Key);
             go.AddComponent<RectTransform>();
@@ -305,14 +305,14 @@ namespace Filterwise.Products
             Image ring = ProductChip.Ring(squareRect, ProductChip.BoxEdge);
             if (ring != null) ring.color = BoxRing;
 
-            Text mark = ProductChip.CloneLabel(squareRect, donor, MarkFont, BoxInk, TextAnchor.MiddleCenter);
+            PhoneLabel mark = ProductChip.CloneLabel(squareRect, donor, MarkFont, BoxInk, true);
 
-            Text name = ProductChip.CloneLabel(rect, donor, NameFont, Ink, TextAnchor.MiddleLeft);
+            PhoneLabel name = ProductChip.CloneLabel(rect, donor, NameFont, Ink, false);
             if (name != null)
             {
-                name.gameObject.name = "Name";
-                name.text = row.Label;
-                RectTransform nameRect = name.GetComponent<RectTransform>();
+                name.Go.name = "Name";
+                name.Text = row.Label;
+                RectTransform nameRect = name.Go.GetComponent<RectTransform>();
                 if (nameRect != null)
                 {
                     nameRect.offsetMin = new Vector2(Pad + BoxSize + Gap, 0f);

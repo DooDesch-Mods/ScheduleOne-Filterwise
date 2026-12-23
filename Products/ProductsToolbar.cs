@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using DooDesch.Localization;
 using Il2CppScheduleOne.DevUtilities;
-using UnityEngine.Events;
+using Il2CppTMPro;
 using UnityEngine.UI;
 using PMApp = Il2CppScheduleOne.UI.Phone.ProductManagerApp.ProductManagerApp;
 using TypeContainer = Il2CppScheduleOne.UI.Phone.ProductManagerApp.ProductTypeContainer;
@@ -32,10 +32,10 @@ namespace Filterwise.Products
 
         private PMApp _app;
         private Transform _column;
-        private InputField _field;
+        private PhoneField _field;
         private GameObject _row;
         private GameObject _noMatch;
-        private Text _donor;
+        private PhoneLabel _donor;
         private ProductChip _fav, _type, _mod, _listed, _sort, _effect;
         private ProductsEffectList _effects;
         private Il2CppScheduleOne.GameInput.ExitDelegate _exit;
@@ -96,28 +96,38 @@ namespace Filterwise.Products
         }
 
         /// <summary>
-        /// The game's "None" line if the app has one, otherwise a label inside a product group. Only cloned, never
-        /// read: cloning carries the app's own font across.
+        /// The game's "None" line, by its word or (translated game) by its place in a group, otherwise any label inside
+        /// a product group. Only cloned, never read: cloning carries the app's own font across.
         /// </summary>
-        private static Text LabelDonor(PMApp app)
+        private static PhoneLabel LabelDonor(PMApp app)
         {
-            var labels = app.GetComponentsInChildren<Text>(true);
-            if (labels == null) return null;
-            Text fallback = null;
-            for (int i = 0; i < labels.Length; i++)
+            var objects = new List<GameObject>();
+            foreach (Text t in app.GetComponentsInChildren<Text>(true)) if (t != null) objects.Add(t.gameObject);
+            foreach (TMP_Text t in app.GetComponentsInChildren<TMP_Text>(true)) if (t != null) objects.Add(t.gameObject);
+
+            // Matched from the groups down: the app is switched off while it is built, and GetComponentInParent skips
+            // whatever sits under something switched off.
+            var groups = app.GetComponentsInChildren<TypeContainer>(true);
+            PhoneLabel none = null, fallback = null;
+            foreach (GameObject go in objects)
             {
-                Text one = labels[i];
-                if (one == null || one.text == null) continue;
-                if (one.gameObject.name.StartsWith("Filterwise", StringComparison.Ordinal)) continue;
-                if (one.text.Trim().Equals("None", StringComparison.OrdinalIgnoreCase)) return one;
-                if (fallback == null && one.GetComponentInParent<TypeContainer>() != null) fallback = one;
+                PhoneLabel one = PhoneLabel.On(go);
+                if (one == null || one.Text == null) continue;
+                if (go.name.StartsWith("Filterwise", StringComparison.Ordinal)) continue;
+                if (one.Text.Trim().Equals("None", StringComparison.OrdinalIgnoreCase)) return one;
+                foreach (TypeContainer group in groups)
+                {
+                    if (group == null || !go.transform.IsChildOf(group.transform)) continue;
+                    if (none == null && group._noneDisplay != null && go.transform.IsChildOf(group._noneDisplay)) none = one;
+                    if (fallback == null) fallback = one;
+                }
             }
-            return fallback;
+            return none ?? fallback;
         }
 
         // ---- search field --------------------------------------------------------------------------------------
 
-        private InputField BuildField()
+        private PhoneField BuildField()
         {
             Transform canvas = AppsCanvas();
             // Transform.Find walks inactive children; the Messages screen is inactive until the phone shows it.
@@ -134,11 +144,11 @@ namespace Filterwise.Products
             clone.transform.SetSiblingIndex(2);
             clone.SetActive(true);
 
-            InputField field = clone.GetComponent<InputField>();
+            PhoneField field = PhoneField.On(clone);
             if (field == null)
             {
                 UnityEngine.Object.Destroy(clone);
-                Core.Log.Warning("Products filters: the cloned search field has no InputField; the chips are built without a search field.");
+                Core.Log.Warning("Products filters: the cloned search field has no text field in it; the chips are built without a search field.");
                 return null;
             }
 
@@ -154,13 +164,12 @@ namespace Filterwise.Products
             catch (Exception e) { Core.Log.Warning("Products search field could not be registered with the app screen; hover may log warnings: " + e.Message); }
 
             // The donor's runtime listener is not cloned, a persistent one from the inspector would be.
-            field.onValueChanged.RemoveAllListeners();
-            field.SetTextWithoutNotify(ProductFilterState.Search ?? "");
-            field.onValueChanged.AddListener((UnityAction<string>)(s =>
+            field.SetQuietly(ProductFilterState.Search ?? "");
+            field.OnTyped(s =>
             {
                 try { ProductsController.SearchTyped(s); }
                 catch (Exception e) { Core.Log.Error("Products search failed: " + e); }
-            }));
+            });
             return field;
         }
 
@@ -168,7 +177,7 @@ namespace Filterwise.Products
         internal bool Type(string text)
         {
             if (_field == null) return false;
-            _field.text = text ?? "";
+            _field.Text = text ?? "";
             return true;
         }
 
@@ -181,7 +190,7 @@ namespace Filterwise.Products
             RectTransform rect = go.GetComponent<RectTransform>();
             if (rect == null) { UnityEngine.Object.Destroy(go); throw new InvalidOperationException("the chip row got no RectTransform"); }
             rect.SetParent(_column, false);
-            go.transform.SetSiblingIndex(_field != null ? _field.transform.GetSiblingIndex() + 1 : 2);
+            go.transform.SetSiblingIndex(_field != null ? _field.Go.transform.GetSiblingIndex() + 1 : 2);
 
             var layout = go.AddComponent<HorizontalLayoutGroup>();
             layout.spacing = RowGap;
@@ -235,7 +244,7 @@ namespace Filterwise.Products
         /// <summary>Shows the filter state on the field, the chips and the tick list, after a change from anywhere.</summary>
         internal void Sync()
         {
-            if (_field != null && _field.text != (ProductFilterState.Search ?? "")) _field.SetTextWithoutNotify(ProductFilterState.Search ?? "");
+            if (_field != null && _field.Text != (ProductFilterState.Search ?? "")) _field.SetQuietly(ProductFilterState.Search ?? "");
             Paint();
             _effects?.Paint();
         }
@@ -324,13 +333,14 @@ namespace Filterwise.Products
             if (content == null) { Core.Log.Warning("Products filters: no product list found for the 'No products match.' line; an empty result shows an empty list."); return null; }
             try
             {
-                GameObject clone = UnityEngine.Object.Instantiate(_donor.gameObject, content);
+                GameObject clone = UnityEngine.Object.Instantiate(_donor.Go, content);
                 clone.name = "Filterwise_NoMatch";
                 clone.transform.SetSiblingIndex(1);
                 for (int i = clone.transform.childCount - 1; i >= 0; i--)
                     UnityEngine.Object.Destroy(clone.transform.GetChild(i).gameObject);
-                Text text = clone.GetComponent<Text>();
-                if (text != null) text.text = L10n.T("No products match.");
+                PhoneLabel.DropTranslation(clone);
+                PhoneLabel text = PhoneLabel.On(clone);
+                if (text != null) text.Text = L10n.T("No products match.");
                 LayoutElement element = clone.GetComponent<LayoutElement>();
                 if (element == null) element = clone.AddComponent<LayoutElement>();
                 element.minHeight = 30f;
@@ -365,7 +375,7 @@ namespace Filterwise.Products
             _effects = null;
             // Switched off first: Destroy waits for the end of the frame, and a layout pass before that would still
             // make room for them.
-            if (_field != null) Gone(_field.gameObject);
+            if (_field != null) Gone(_field.Go);
             Gone(_row);
             Gone(_noMatch);
             _field = null;
@@ -395,7 +405,7 @@ namespace Filterwise.Products
         internal string Describe()
         {
             var sb = new System.Text.StringBuilder();
-            sb.Append("search field ").Append(_field != null ? "present at sibling " + _field.transform.GetSiblingIndex() : "MISSING");
+            sb.Append("search field ").Append(_field != null ? (_field.IsTmp ? "present (TMP) at sibling " : "present at sibling ") + _field.Go.transform.GetSiblingIndex() : "MISSING");
             if (_row != null)
             {
                 RectTransform rect = _row.GetComponent<RectTransform>();
