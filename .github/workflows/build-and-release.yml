@@ -1,7 +1,7 @@
 name: Build and Release on Tag
 
 # Push a tag "vX.Y.Z" on the default branch and this builds Release, publishes a GitHub
-# Release, and uploads to Thunderstore + Nexus. Mirrors the Siesta/RVRepairVan pipeline.
+# Release, and uploads to Nexus (not Thunderstore). Mirrors the Siesta/RVRepairVan pipeline.
 #
 # One-time setup:
 #   - Private build-libs repo  ${owner}/ScheduleOne-Workspace  must contain:
@@ -398,49 +398,8 @@ jobs:
   # version cannot be taken back - it can be deactivated, but the number is spent.
   #
   # `!private` holds while the repository is private, `PUBLIC_RELEASE` after that. It is unset on purpose.
-  thunderstore:
-    needs: build
-    runs-on: ubuntu-latest
-    if: ${{ !github.event.repository.private && vars.PUBLIC_RELEASE == 'true' }}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Download built ZIP
-        uses: actions/download-artifact@v4
-        with:
-          name: Filterwise
-
-      - name: Extract ZIP for Thunderstore
-        run: |
-          mkdir -p thunderstore-package
-          unzip -q "Filterwise_${{ needs.build.outputs.version }}.zip" -d thunderstore-package/
-
-      # The package's dependencies are the ones in thunderstore/manifest.json, the file that also ships in the
-      # zip. There is no second list in this workflow to keep in step.
-      - name: Read dependencies from thunderstore/manifest.json
-        id: manifest-deps
-        run: |
-          set -euo pipefail
-          DEPS=$(jq -r '.dependencies[]' thunderstore/manifest.json)
-          if [ -z "$DEPS" ]; then echo "::error::thunderstore/manifest.json lists no dependencies."; exit 1; fi
-          echo "Thunderstore dependencies:"; echo "$DEPS"
-          { echo "deps<<DEPS_EOF"; echo "$DEPS"; echo "DEPS_EOF"; } >> "$GITHUB_OUTPUT"
-
-      - name: Upload to Thunderstore
-        uses: GreenTF/upload-thunderstore-package@v4.3
-        with:
-          token: ${{ secrets.THUNDERSTORE_TOKEN }}
-          community: schedule-i
-          repo: thunderstore.io
-          namespace: DooDesch
-          name: Filterwise
-          description: 'Bigger item picker for storage and station filters: search, whole groups in one click, items of your mods grouped. Plus search and filters in the Products app.'
-          version: ${{ needs.build.outputs.version }}
-          path: thunderstore-package
-          deps: ${{ steps.manifest-deps.outputs.deps }}
-          categories: |
-            Mods
+  # Thunderstore is deliberately not uploaded on a tag: at most one Thunderstore update per mod and day.
+  # The upload runs separately from the release ZIP of the latest GitHub release.
 
   nexus:
     needs: build
