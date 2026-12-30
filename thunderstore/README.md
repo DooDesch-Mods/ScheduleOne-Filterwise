@@ -2,6 +2,8 @@
 
 > 🛟 **Need help or found a bug?** Get support at [support.doodesch.de/filterwise](https://support.doodesch.de/filterwise).
 
+📖 **Documentation:** [docs.doodesch.de/mods/filterwise/](https://docs.doodesch.de/mods/filterwise/)
+
 > 🕕 **Updates on Thunderstore:** To avoid flooding Thunderstore with small releases, I upload there at most once a day, so it can be a bit behind. If you want the newest version right away, get it from [Nexus Mods](https://www.nexusmods.com/schedule1/mods/3505) or [GitHub](https://github.com/DooDesch-Mods/ScheduleOne-Filterwise/releases/latest).
 
 Set a storage filter in seconds, and find any product in the Products app.
